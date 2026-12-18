@@ -2,12 +2,6 @@
   "version": 2,
   "packages": [
     {
-      "name": "my-app-native",
-      "version": "0.1.0",
-      "path": "ext/my-app-native",
-      "module": "my-app-native"
-    },
-    {
       "name": "nsh-o11y",
       "version": "0.4.1",
       "source": "crates.io",
@@ -17,6 +11,12 @@
       "exports": {
         "nsh-o11y": "src/index.ts"
       }
+    },
+    {
+      "name": "waveform-viewer-native",
+      "version": "0.1.0",
+      "path": "ext/waveform-viewer-native",
+      "module": "waveform-viewer-native"
     }
   ]
 }

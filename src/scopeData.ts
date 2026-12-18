@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "path";
 import { signal } from "nsh";
-import { WaveFile, WaveFiles } from "my-app-native";
+import { WaveFile, WaveFiles } from "waveform-viewer-native";
 
 export const MIN_CHANNELS = 1;
 export const MAX_CHANNELS = 7;
@@ -46,6 +46,13 @@ export function waveCachePath(sourcePath: string): string {
 
 export function waveDisplayPath(path: string): string {
   return path.toLowerCase().endsWith(".wfm") ? path.slice(0, -4) : path;
+}
+
+export function waveSourcePath(path: string): string | null {
+  if (!path.toLowerCase().endsWith(".wfm")) return null;
+  const parent = dirname(path);
+  if (basename(parent) !== WAVE_CACHE_DIR) return null;
+  return join(dirname(parent), basename(path).slice(0, -4));
 }
 
 export function decodeWaveMeta(displayPath: string, values: number[]): DatasetMeta {
@@ -126,6 +133,14 @@ export const store = {
       return NaN;
     }
   },
+  valuesAt(time: number): number[] {
+    if (!activeWave) return [];
+    try {
+      return activeWave.valuesAt(time);
+    } catch {
+      return [];
+    }
+  },
   trace(
     channel: number,
     options: {
@@ -194,6 +209,14 @@ export function formatTimeValue(us: number, spanUs: number): string {
   return `${(us * unit.perUs).toFixed(2)} ${unit.name}`;
 }
 
+export function formatFrequency(dtUs: number): string {
+  if (!(dtUs > 0)) return "—";
+  const hz = 1e6 / dtUs;
+  if (hz >= 1e6) return `${(hz / 1e6).toFixed(3)} MHz`;
+  if (hz >= 1e3) return `${(hz / 1e3).toFixed(3)} kHz`;
+  return `${hz.toFixed(3)} Hz`;
+}
+
 export function timeAxis(x0: number, x1: number, width: number): TimeAxis {
   const span = x1 - x0;
   if (!(span > 0) || !(width > 0)) return { unit: "µs", ticks: [] };
@@ -253,11 +276,40 @@ export function sampleChannel(channel: number, time: number): number {
 }
 
 let loadSeq = 0;
+let prefetchBusy = false;
+let prefetchNext: { wave: WaveFile; opts: number[] } | null = null;
+
+export function prefetchView(x0: number, x1: number, width: number, density: number, center: number): void {
+  const wave = activeWave;
+  if (!wave || !(x1 > x0) || !(width > 0) || ![x0, x1, width, density, center].every(Number.isFinite)) return;
+  prefetchNext = { wave, opts: [x0, x1, width, density, center] };
+  if (!prefetchBusy) void runPrefetch();
+}
+
+async function runPrefetch(): Promise<void> {
+  prefetchBusy = true;
+  try {
+    while (prefetchNext) {
+      const job = prefetchNext;
+      prefetchNext = null;
+      if (job.wave !== activeWave) continue;
+      try {
+        await job.wave.prefetch(job.opts);
+      } catch {
+        // Prefetch is best-effort; the synchronous readers still work on a miss.
+      }
+    }
+  } finally {
+    prefetchBusy = false;
+    if (prefetchNext) void runPrefetch();
+  }
+}
 
 export function ensureLoaded(path: string): Promise<void> {
   const seq = ++loadSeq;
   const previous = activeWave;
   activeWave = null;
+  prefetchNext = null;
   try {
     previous?.dispose();
   } catch {
@@ -273,8 +325,26 @@ export function ensureLoaded(path: string): Promise<void> {
         await WaveFiles.convertCsv(path, dataPath);
         if (seq !== loadSeq) return;
       }
-      const wave = new WaveFile(dataPath);
-      const values = await wave.open();
+      let wave = new WaveFile(dataPath);
+      let values: number[] = [];
+      try {
+        values = await wave.open();
+      } catch (openError) {
+        let recovered: WaveFile | null = null;
+        const source = waveSourcePath(dataPath);
+        if (source) {
+          try {
+            await WaveFiles.convertCsv(source, dataPath);
+            if (seq !== loadSeq) return;
+            recovered = new WaveFile(dataPath);
+            values = await recovered.open();
+          } catch {
+            recovered = null;
+          }
+        }
+        if (!recovered) throw openError;
+        wave = recovered;
+      }
       if (seq !== loadSeq) {
         try {
           wave.dispose();
@@ -282,6 +352,22 @@ export function ensureLoaded(path: string): Promise<void> {
           // Already disposed.
         }
         return;
+      }
+      const span = values[2] ?? 0;
+      if (span > 0) {
+        try {
+          await wave.prefetch([0, span, 1600, 2, span / 2]);
+        } catch {
+          // The first draw falls back to synchronous reads if prefetch fails.
+        }
+        if (seq !== loadSeq) {
+          try {
+            wave.dispose();
+          } catch {
+            // Already disposed.
+          }
+          return;
+        }
       }
       activeWave = wave;
       meta.set(decodeWaveMeta(waveDisplayPath(path), values));

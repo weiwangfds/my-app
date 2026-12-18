@@ -1,16 +1,17 @@
 import { effect, mount, Picker, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { mkdir, readdir, stat } from "fs/promises";
+import { exists, mkdir, readdir, rename, stat, unlink } from "fs/promises";
 import { homedir } from "os";
 import { basename, isAbsolute, join } from "path";
-import { WaveFiles } from "my-app-native";
-import { WaveLibrary, type Notice, type WaveformFile } from "./src/Library";
+import { WaveFiles } from "waveform-viewer-native";
+import { WaveLibrary, type BuildTask, type Notice, type WaveFileMeta, type WaveformFile } from "./src/Library";
 import { StorageSetup } from "./src/StorageSetup";
 import { loadAppearance } from "./src/appearance";
 import { WaveformViewer } from "./src/WaveformViewer";
 import { waveCachePath } from "./src/scopeData";
 
 const STORAGE_DIR_KEY = "waveform-storage-dir";
+const FILE_META_KEY = "waveform-file-meta";
 const WAVE_CACHE_DIR = ".waveforms";
 const DEFAULT_STORAGE_DIR = (() => {
   try {
@@ -31,14 +32,16 @@ function App() {
   const files = signal<WaveformFile[]>([]);
   const filesLoading = signal(false);
   const filesError = signal<string | null>(null);
+  const fileMeta = signal<Record<string, WaveFileMeta>>({});
+  const builds = signal<BuildTask[]>([]);
   const notice = signal<Notice | null>(null);
   const uploading = signal(false);
   const storageDraft = signal(DEFAULT_STORAGE_DIR);
   const storageError = signal<string | null>(null);
   const storageSaving = signal(false);
 
-  const loadFiles = async (dir: string) => {
-    filesLoading.set(true);
+  const loadFiles = async (dir: string, silent = false) => {
+    if (!silent) filesLoading.set(true);
     try {
       const byName = new Map<string, WaveformFile>();
       const cacheDir = join(dir, WAVE_CACHE_DIR);
@@ -85,8 +88,43 @@ function App() {
       files.set([]);
       filesError.set(errorText(error));
     } finally {
-      filesLoading.set(false);
+      if (!silent) filesLoading.set(false);
     }
+  };
+
+  effect(() => {
+    void Storage.getItem(FILE_META_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+        const next: Record<string, WaveFileMeta> = {};
+        for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+          const record = value as { remark?: unknown; tags?: unknown };
+          const remark = typeof record.remark === "string" ? record.remark.slice(0, 300) : "";
+          const tags = Array.isArray(record.tags)
+            ? record.tags
+                .filter((tag): tag is string => typeof tag === "string")
+                .map((tag) => tag.trim().replace(/^#+/, ""))
+                .filter((tag, index, all) => tag.length > 0 && all.indexOf(tag) === index)
+                .slice(0, 20)
+            : [];
+          if (remark || tags.length) next[name] = { remark, tags };
+        }
+        fileMeta.set(next);
+      })
+      .catch(() => {});
+  });
+
+  const persistFileMeta = (next: Record<string, WaveFileMeta>) => {
+    fileMeta.set(next);
+    void Storage.setItem(FILE_META_KEY, JSON.stringify(next)).catch(() => {});
   };
 
   effect(() => {
@@ -147,6 +185,69 @@ function App() {
     }
   };
 
+  const patchBuild = (id: string, patch: Partial<BuildTask>) => {
+    builds.update((list) => list.map((build) => (build.id === id ? { ...build, ...patch } : build)));
+  };
+
+  const removeBuild = (id: string) => {
+    builds.update((list) => list.filter((build) => build.id !== id));
+  };
+
+  const enqueueBuilds = (tasks: BuildTask[]) => {
+    if (!tasks.length) return;
+    const ids = new Set(tasks.map((task) => task.id));
+    builds.update((list) => [...list.filter((build) => !ids.has(build.id)), ...tasks]);
+  };
+
+  const runBuild = async (dir: string, task: BuildTask): Promise<{ ok: boolean; error?: string }> => {
+    patchBuild(task.id, { status: "converting", progress: 0, error: null });
+    let timer: number | undefined;
+    const tick = () => {
+      try {
+        const progress = WaveFiles.convertProgress(task.destPath);
+        if (Number.isFinite(progress)) {
+          patchBuild(task.id, { progress: Math.max(0, Math.min(1, progress)) });
+        }
+      } catch {
+        // Keep the last value if polling fails transiently.
+      }
+    };
+    try {
+      const conversion = WaveFiles.convertCsv(task.sourcePath, task.destPath);
+      tick();
+      timer = setInterval(tick, 120);
+      await conversion;
+      clearInterval(timer);
+      patchBuild(task.id, { progress: 1 });
+      removeBuild(task.id);
+      await loadFiles(dir, true);
+      return { ok: true };
+    } catch (error) {
+      clearInterval(timer);
+      const message = errorText(error);
+      patchBuild(task.id, { status: "error", error: message });
+      return { ok: false, error: message };
+    }
+  };
+
+  const runBuilds = async (dir: string, tasks: BuildTask[]) => {
+    const queue = [...tasks];
+    const errors: string[] = [];
+    let saved = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const task = queue.shift();
+        if (!task) continue;
+        const result = await runBuild(dir, task);
+        if (result.ok) saved += 1;
+        else errors.push(`${task.name}：${result.error ?? "解析失败"}`);
+      }
+    };
+    const workers = Math.max(1, Math.min(2, queue.length));
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+    return { saved, errors };
+  };
+
   const uploadWaveforms = async () => {
     const dir = storageDir();
     if (!dir || uploading()) return;
@@ -154,7 +255,9 @@ function App() {
     notice.set(null);
     try {
       const errors: string[] = [];
-      let saved = 0;
+      const pending: BuildTask[] = [];
+      const saveJobs: { task: BuildTask; file: { bytes(): Promise<Uint8Array> } }[] = [];
+      const uploadedAt = Date.now();
       let nativePaths: string[] | null | undefined;
       try {
         nativePaths = await WaveFiles.pickCsvFiles();
@@ -170,12 +273,24 @@ function App() {
             errors.push(`${sourcePath}：仅支持 CSV 波形文件`);
             continue;
           }
+          const destPath = waveCachePath(join(dir, name));
+          let size = 0;
           try {
-            await WaveFiles.convertCsv(sourcePath, waveCachePath(join(dir, name)));
-            saved += 1;
-          } catch (error) {
-            errors.push(`${name}：${errorText(error)}`);
+            size = (await stat(sourcePath)).size;
+          } catch {
+            // Size is display-only.
           }
+          pending.push({
+            id: destPath,
+            name,
+            sourcePath,
+            destPath,
+            size,
+            uploadedAt,
+            status: "queued",
+            progress: 0,
+            error: null,
+          });
         }
       } else {
         const picked = await Picker.pickFiles({
@@ -194,28 +309,80 @@ function App() {
             errors.push(`${item.name}：仅支持 CSV 波形文件`);
             continue;
           }
-          try {
-            const bytes = await item.file.bytes();
-            const csvPath = join(dir, name);
-            await WaveFiles.saveFile(csvPath, bytes);
-            await WaveFiles.convertCsv(csvPath, waveCachePath(csvPath));
-            saved += 1;
-          } catch (error) {
-            errors.push(`${name}：${errorText(error)}`);
-          }
+          const file = item.file;
+          const csvPath = join(dir, name);
+          const destPath = waveCachePath(csvPath);
+          const task: BuildTask = {
+            id: destPath,
+            name,
+            sourcePath: csvPath,
+            destPath,
+            size: 0,
+            uploadedAt,
+            status: "queued",
+            progress: 0,
+            error: null,
+          };
+          pending.push(task);
+          saveJobs.push({ task, file });
         }
       }
-      await loadFiles(dir);
-      if (errors.length) {
-        notice.set({
-          kind: saved > 0 ? "info" : "error",
-          text: `${saved > 0 ? `已导入 ${saved} 个文件；` : ""}${errors.join("；")}`,
-        });
-      } else if (saved > 0) {
-        notice.set({ kind: "info", text: `已导入并预计算 ${saved} 个波形文件` });
+      const unique = Array.from(new Map(pending.map((task) => [task.id, task])).values());
+      const uniqueSet = new Set(unique);
+      if (unique.length) enqueueBuilds(unique);
+      const toConvert: BuildTask[] = [];
+      if (saveJobs.length) {
+        for (const job of saveJobs) {
+          if (!uniqueSet.has(job.task)) continue;
+          try {
+            const bytes = await job.file.bytes();
+            await WaveFiles.saveFile(job.task.sourcePath, bytes);
+            job.task.size = bytes.length;
+            toConvert.push(job.task);
+          } catch (error) {
+            const message = errorText(error);
+            errors.push(`${job.task.name}：${message}`);
+            patchBuild(job.task.id, { status: "error", error: message });
+          }
+        }
+      } else {
+        toConvert.push(...unique);
+      }
+      if (toConvert.length) {
+        const { saved, errors: buildErrors } = await runBuilds(dir, toConvert);
+        errors.push(...buildErrors);
+        await loadFiles(dir);
+        if (errors.length) {
+          notice.set({
+            kind: saved > 0 ? "info" : "error",
+            text: `${saved > 0 ? `已导入 ${saved} 个文件；` : ""}${errors.join("；")}`,
+          });
+        } else if (saved > 0) {
+          notice.set({ kind: "info", text: `已导入并预计算 ${saved} 个波形文件` });
+        }
+      } else if (errors.length) {
+        notice.set({ kind: "error", text: errors.join("；") });
       }
     } catch (error) {
       notice.set({ kind: "error", text: errorText(error) });
+    } finally {
+      uploading.set(false);
+    }
+  };
+
+  const retryBuild = async (task: BuildTask) => {
+    const dir = storageDir();
+    if (!dir || uploading()) return;
+    const retry: BuildTask = { ...task, status: "queued", progress: 0, error: null };
+    enqueueBuilds([retry]);
+    uploading.set(true);
+    try {
+      const result = await runBuild(dir, retry);
+      if (result.ok) {
+        notice.set({ kind: "info", text: `已解析 ${task.name}` });
+      } else {
+        notice.set({ kind: "error", text: `${task.name}：${result.error ?? "解析失败"}` });
+      }
     } finally {
       uploading.set(false);
     }
@@ -225,6 +392,93 @@ function App() {
     storageDraft.set(storageDir() ?? DEFAULT_STORAGE_DIR);
     storageError.set(null);
     screen.set("settings");
+  };
+
+  const renameWaveFile = async (file: WaveformFile, nextNameRaw: string) => {
+    const dir = storageDir();
+    if (!dir) return;
+    let raw = nextNameRaw.trim();
+    if (!raw) {
+      notice.set({ kind: "error", text: "文件名不能为空" });
+      return;
+    }
+    const nextName = raw.toLowerCase().endsWith(".csv") ? raw : `${raw}.csv`;
+    if (nextName === "." || nextName === ".." || /[\\/]/.test(nextName)) {
+      notice.set({ kind: "error", text: "文件名不能包含路径分隔符" });
+      return;
+    }
+    if (nextName === file.name) return;
+    const oldCsv = join(dir, file.name);
+    const newCsv = join(dir, nextName);
+    const oldWfm = waveCachePath(oldCsv);
+    const newWfm = waveCachePath(newCsv);
+    try {
+      if ((await exists(newCsv)) || (await exists(newWfm))) {
+        throw new Error(`目标文件已存在：${nextName}`);
+      }
+      let csvMoved = false;
+      let wfmMoved = false;
+      try {
+        if (await exists(oldCsv)) {
+          await rename(oldCsv, newCsv);
+          csvMoved = true;
+        }
+        if (await exists(oldWfm)) {
+          await rename(oldWfm, newWfm);
+          wfmMoved = true;
+        }
+      } catch (error) {
+        if (wfmMoved) await rename(newWfm, oldWfm).catch(() => {});
+        if (csvMoved) await rename(newCsv, oldCsv).catch(() => {});
+        throw error;
+      }
+      const current = fileMeta();
+      if (current[file.name]) {
+        const next = { ...current };
+        const value = next[file.name];
+        delete next[file.name];
+        next[nextName] = value;
+        persistFileMeta(next);
+      }
+      await loadFiles(dir);
+      notice.set({ kind: "info", text: `已重命名为 ${nextName}` });
+    } catch (error) {
+      notice.set({ kind: "error", text: `重命名失败：${errorText(error)}` });
+    }
+  };
+
+  const deleteWaveFile = async (file: WaveformFile) => {
+    const dir = storageDir();
+    if (!dir) return;
+    const targets = [waveCachePath(join(dir, file.name)), join(dir, file.name)];
+    const removed = new Set<string>();
+    try {
+      for (const target of targets) {
+        if (removed.has(target)) continue;
+        removed.add(target);
+        if (await exists(target)) await unlink(target);
+      }
+      const current = fileMeta();
+      if (current[file.name]) {
+        const next = { ...current };
+        delete next[file.name];
+        persistFileMeta(next);
+      }
+      await loadFiles(dir);
+      notice.set({ kind: "info", text: `已删除 ${file.name}` });
+    } catch (error) {
+      notice.set({ kind: "error", text: `删除失败：${errorText(error)}` });
+    }
+  };
+
+  const saveFileMeta = (file: WaveformFile, nextMeta: WaveFileMeta) => {
+    const next = { ...fileMeta() };
+    const remark = nextMeta.remark.trim().slice(0, 300);
+    const tags = nextMeta.tags.slice(0, 20);
+    if (!remark && tags.length === 0) delete next[file.name];
+    else next[file.name] = { remark, tags };
+    persistFileMeta(next);
+    notice.set({ kind: "info", text: `已保存 ${file.name} 的标签/备注` });
   };
 
   const openFile = (file: WaveformFile) => {
@@ -254,11 +508,19 @@ function App() {
                     else={
                       <WaveLibrary
                         storageDir={storageDir() ?? ""}
-                        files={files()}
+                        files={files()
+                          .filter(
+                            (file) =>
+                              !builds().some(
+                                (build) => build.name === file.name && build.status !== "error",
+                              ),
+                          )
+                          .map((file) => ({ ...file, meta: fileMeta()[file.name] }))}
                         loading={filesLoading()}
                         error={filesError()}
                         notice={notice()}
                         uploading={uploading()}
+                        builds={builds()}
                         onUpload={() => void uploadWaveforms()}
                         onRefresh={() => {
                           const dir = storageDir();
@@ -266,6 +528,11 @@ function App() {
                         }}
                         onChangeStorage={changeStorage}
                         onOpen={openFile}
+                        onRename={(file, nextName) => void renameWaveFile(file, nextName)}
+                        onDelete={(file) => void deleteWaveFile(file)}
+                        onSaveMeta={saveFileMeta}
+                        onRetryBuild={(task) => void retryBuild(task)}
+                        onDismissBuild={(task) => removeBuild(task.id)}
                       />
                     }
                   >

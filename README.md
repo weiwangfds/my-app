@@ -1,18 +1,18 @@
-# my-app
+# waveform-viewer
 
 A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
-in `ext/`: `ext/my-app-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
-path, whose `#[native_module("my-app-native")]` exports a component (`Badge`), a module (`Format`) and a class
-(`Counter`) that `App.tsx` imports from `my-app-native`.
+in `ext/`: `ext/waveform-viewer-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
+path, whose `#[native_module("waveform-viewer-native")]` exports a component (`Badge`), a module (`Format`) and a class
+(`Counter`) that `App.tsx` imports from `waveform-viewer-native`.
 
 ```text
 App.tsx              the entry
 src/                 the app's TSX modules
 ext/                 the app's Rust: one nshm crate per directory
-└── my-app-native/
+└── waveform-viewer-native/
     ├── Cargo.toml
     └── src/lib.rs
-nsh.json             "dependencies": { "my-app-native": { "path": "ext/my-app-native" } }
+nsh.json             "dependencies": { "waveform-viewer-native": { "path": "ext/waveform-viewer-native" } }
 ```
 
 Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
@@ -26,12 +26,12 @@ nsh package --target web     # or ios, android, macos, linux, windows
 
 `nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
 TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
-`.nsh/types/my-app-native.d.ts`, doc comments included.
+`.nsh/types/waveform-viewer-native.d.ts`, doc comments included.
 
 A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
 returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
 services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
-Register more in `ext/my-app-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
+Register more in `ext/waveform-viewer-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
 `registry.class::<…>()`.
 
 The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
@@ -53,7 +53,7 @@ mount(() => (
   <Window id="main" titleBar={{ style: "hidden" }}>
     <View class="flex-1">
       <TitleBar class="h-11 border-b border-border">
-        <Text class="px-3 font-semibold">my-app</Text>
+        <Text class="px-3 font-semibold">waveform-viewer</Text>
       </TitleBar>
     </View>
   </Window>

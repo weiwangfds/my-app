@@ -1,4 +1,4 @@
-import { Canvas, computed, effect, Scroll, signal, Text, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
+import { Canvas, computed, effect, pixelRatio, Scroll, signal, Text, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { resolveTheme } from "nsh-o11y";
 import {
@@ -6,6 +6,7 @@ import {
   clampView,
   emptyMeasureState,
   meta,
+  prefetchView,
   sampleChannel,
   store,
   zoomRange,
@@ -71,6 +72,7 @@ export function ScopeChart(props: ScopeChartProps) {
     | { kind: "xArrow" | "yArrow"; startX: number; range: [number, number] }
     | null = null;
   const viewportH = signal(0);
+  const plotWidthPx = signal(0);
   const draggingLane = signal<number | null>(null);
   const dropTarget = signal<number | null>(null);
   const draggingResize = signal<number | null>(null);
@@ -80,8 +82,19 @@ export function ScopeChart(props: ScopeChartProps) {
   const laneAnim = signal<{ progress: number; from: Record<string, { top: number; height: number }> } | null>(null);
   let laneAnimFrame: number | undefined;
   const displayRange = signal<[number, number] | null>(null);
+  const interactive = signal(false);
+  let interactiveTimer: number | undefined;
+  const markInteractive = () => {
+    if (!interactive()) interactive.set(true);
+    clearTimeout(interactiveTimer);
+    interactiveTimer = setTimeout(() => {
+      interactive.set(false);
+      interactiveTimer = undefined;
+    }, 180);
+  };
   let viewAnimFrame: number | undefined;
   let viewAnimTarget: [number, number] | null = null;
+  effect(() => () => clearTimeout(interactiveTimer));
   const cancelViewAnimation = () => {
     cancelAnimationFrame(viewAnimFrame);
     viewAnimFrame = undefined;
@@ -132,10 +145,21 @@ export function ScopeChart(props: ScopeChartProps) {
     return props.view() ?? [0, m.span];
   };
 
+  effect(() => {
+    const m = meta();
+    const width = plotWidthPx();
+    if (!m || !(m.span > 0) || !(width > 0)) return;
+    const current = currentRange();
+    const [x0, x1] = displayRange() ?? current;
+    const center = (current[0] + current[1]) / 2;
+    prefetchView(x0, x1, width, pixelRatio(), center);
+  });
+
   const setViewRange = (a: number, b: number) => {
     const m = meta();
     if (!m || !(m.span > 0)) return;
     cancelViewAnimation();
+    markInteractive();
     props.view.set(clampView(a, b, m.span));
   };
 
@@ -147,6 +171,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (Math.abs(target[0] - start[0]) < 1e-9 && Math.abs(target[1] - start[1]) < 1e-9) return;
     cancelAnimationFrame(viewAnimFrame);
     viewAnimTarget = target;
+    markInteractive();
     props.view.set(target);
     displayRange.set(start);
     let began: number | null = null;
@@ -159,6 +184,7 @@ export function ScopeChart(props: ScopeChartProps) {
         viewAnimTarget = null;
         return;
       }
+      markInteractive();
       const eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
       displayRange.set([
         start[0] + (target[0] - start[0]) * eased,
@@ -218,6 +244,7 @@ export function ScopeChart(props: ScopeChartProps) {
     const m = meta();
     if (!m || !(m.span > 0)) return;
     cancelViewAnimation();
+    markInteractive();
     props.view.set(zoomRange(currentRange(), m.span, factor, fraction));
   };
 
@@ -439,18 +466,14 @@ export function ScopeChart(props: ScopeChartProps) {
     props.boxZoom.set(false);
   };
 
-  const readout = (channel: number) => {
-    const m = meta();
-    const len = store.length();
-    if (!m || !len) return NaN;
+  const centerValues = computed(() => {
+    if (!meta() || !store.length()) return [] as number[];
     const [x0, x1] = currentRange();
-    const index = store.nearest((x0 + x1) / 2);
-    if (index < 0 || index >= len) return NaN;
-    return store.y(channel, index);
-  };
+    return store.valuesAt((x0 + x1) / 2);
+  });
 
   const formatReadout = (channel: number) => {
-    const value = readout(channel);
+    const value = centerValues()[channel];
     return Number.isFinite(value) ? value.toFixed(3) : "–";
   };
 
@@ -886,7 +909,12 @@ export function ScopeChart(props: ScopeChartProps) {
           </Each>
         </View>
 
-        <View style={{ flex: 1, height: contentHeight(), position: "relative" }}>
+        <View
+          style={{ flex: 1, height: contentHeight(), position: "relative" }}
+          onLayout={(e) => {
+            plotWidthPx.set(e.bounds.size.width);
+          }}
+        >
           <Canvas
             style={{ ...FILL, pointerEvents: "none" }}
             draw={(cx, { width, height }) => {
@@ -902,6 +930,7 @@ export function ScopeChart(props: ScopeChartProps) {
                 laneAnim,
                 displayRange,
                 currentRange,
+                interactive,
               });
             }}
           />

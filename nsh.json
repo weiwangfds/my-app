@@ -1,14 +1,14 @@
 {
-  "name": "my-app",
-  "id": "com.example.myapp",
+  "name": "waveform-viewer",
+  "id": "com.example.waveformviewer",
   "version": "1.0.0",
   "build": 1,
   "icon": "icon.svg",
   "theme": "theme.json",
   "appearance": "system",
   "dependencies": {
-    "my-app-native": {
-      "path": "ext/my-app-native"
+    "waveform-viewer-native": {
+      "path": "ext/waveform-viewer-native"
     },
     "nsh-o11y": "^0.4.1"
   },

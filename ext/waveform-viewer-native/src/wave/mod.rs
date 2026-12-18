@@ -1,8 +1,10 @@
 //! Disk-backed waveform storage: streaming CSV -> `.wfm` chunks + min/max/M4
 //! pyramid, and windowed queries for the viewer.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::{LazyLock, Mutex};
 
 use nsh_core::prelude::*;
 
@@ -25,6 +27,69 @@ pub(crate) const MAGIC: &[u8; 8] = b"NSHWAVE1";
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const CHUNK_INDEX_ENTRY: usize = 32;
 pub(crate) const BUCKET_BYTES: usize = 8 + CHANNELS * 4 * 4; // time_first + 7 × (first, min, max, last)
+
+static CONVERT_PROGRESS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn progress_map() -> &'static Mutex<HashMap<String, f64>> {
+    &CONVERT_PROGRESS
+}
+
+pub(crate) fn set_convert_progress(dest_path: &str, value: f64) {
+    if let Ok(mut map) = progress_map().lock() {
+        map.insert(dest_path.to_owned(), value.clamp(0.0, 1.0));
+    }
+}
+
+/// Current conversion progress for a destination `.wfm` path, from 0 to 1.
+pub fn convert_progress(dest_path: String) -> f64 {
+    progress_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&dest_path).copied())
+        .unwrap_or(0.0)
+}
+const TIME_CHUNK_CACHE: usize = 8;
+const VALUE_CHUNK_CACHE: usize = 4;
+const BUCKET_TILE: usize = 256;
+const BUCKET_TILE_CACHE: usize = 64;
+
+struct LruCache<K, V> {
+    entries: Vec<(K, V)>,
+    cap: usize,
+}
+
+impl<K: PartialEq, V> LruCache<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(cap),
+            cap,
+        }
+    }
+
+    fn find(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    fn put(&mut self, key: K, value: V) {
+        if let Some(index) = self.entries.iter().position(|(k, _)| k == &key) {
+            self.entries.remove(index);
+        } else if self.entries.len() >= self.cap && self.cap > 0 {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, value));
+    }
+}
+
+#[derive(Default)]
+struct PrefetchData {
+    times: Vec<(usize, Vec<f64>)>,
+    values: Vec<(usize, Vec<f32>)>,
+    tiles: Vec<((usize, usize), Vec<u8>)>,
+}
+
 /// Disk-backed waveform reader. Processing and queries stay in Rust.
 #[class]
 pub struct WaveFile {
@@ -32,8 +97,9 @@ pub struct WaveFile {
     file: Option<File>,
     header: Header,
     chunks: Vec<ChunkInfo>,
-    cached_times: Option<(usize, Vec<f64>)>,
-    cached_buckets: Option<(usize, usize, usize, Vec<u8>)>,
+    time_cache: LruCache<usize, Vec<f64>>,
+    value_cache: LruCache<usize, Vec<f32>>,
+    tile_cache: LruCache<(usize, usize), Vec<u8>>,
 }
 
 impl WaveFile {
@@ -48,10 +114,8 @@ impl WaveFile {
     }
 
     fn ensure_time_chunk(&mut self, ci: usize) -> Result<(), String> {
-        if let Some((cached, _)) = &self.cached_times {
-            if *cached == ci {
-                return Ok(());
-            }
+        if self.time_cache.find(&ci).is_some() {
+            return Ok(());
         }
         let chunk = *self
             .chunks
@@ -66,7 +130,50 @@ impl WaveFile {
             .chunks_exact(8)
             .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
             .collect();
-        self.cached_times = Some((ci, values));
+        self.time_cache.put(ci, values);
+        Ok(())
+    }
+
+    fn ensure_value_chunk(&mut self, ci: usize) -> Result<(), String> {
+        if self.value_cache.find(&ci).is_some() {
+            return Ok(());
+        }
+        let chunk = *self
+            .chunks
+            .get(ci)
+            .ok_or_else(|| "数据块索引越界".to_owned())?;
+        let count = chunk.rows as usize * CHANNELS;
+        let mut buf = vec![0u8; count * 4];
+        let offset = chunk.offset + chunk.rows as u64 * 8;
+        let file = self.opened_file()?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        let values: Vec<f32> = buf
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        self.value_cache.put(ci, values);
+        Ok(())
+    }
+
+    fn ensure_tile(&mut self, level: usize, tile: usize) -> Result<(), String> {
+        if self.tile_cache.find(&(level, tile)).is_some() {
+            return Ok(());
+        }
+        let total = self.header.level_counts.get(level).copied().unwrap_or(0) as usize;
+        let first = tile * BUCKET_TILE;
+        if first >= total {
+            return Ok(());
+        }
+        let count = (total - first).min(BUCKET_TILE);
+        let offset = self.header.level_offsets[level] + (first as u64) * BUCKET_BYTES as u64;
+        let mut buf = vec![0u8; count * BUCKET_BYTES];
+        let file = self.opened_file()?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        self.tile_cache.put((level, tile), buf);
         Ok(())
     }
 
@@ -78,7 +185,7 @@ impl WaveFile {
         let ci = index / chunk_rows;
         let local = index % chunk_rows;
         self.ensure_time_chunk(ci)?;
-        let values = self.cached_times.as_ref().map(|(_, v)| v).unwrap();
+        let values = self.time_cache.find(&ci).unwrap();
         Ok(values.get(local).copied().unwrap_or(f64::NAN))
     }
 
@@ -89,6 +196,18 @@ impl WaveFile {
         let chunk_rows = self.header.chunk_rows as usize;
         let ci = index / chunk_rows;
         let local = index - ci * chunk_rows;
+        if let Some(values) = self.value_cache.find(&ci) {
+            let rows = self.chunks[ci].rows as usize;
+            let value = values
+                .get(channel * rows + local)
+                .copied()
+                .unwrap_or(f32::NAN);
+            return Ok(if value.is_finite() {
+                f64::from(value)
+            } else {
+                f64::NAN
+            });
+        }
         let chunk = *self
             .chunks
             .get(ci)
@@ -153,7 +272,7 @@ impl WaveFile {
         let start = lo * chunk_rows;
         let clean = self.chunks[lo].clean_times;
         self.ensure_time_chunk(lo)?;
-        let values = self.cached_times.as_ref().map(|(_, v)| v).unwrap();
+        let values = self.time_cache.find(&lo).unwrap();
         let local = if !clean {
             let mut i = 0usize;
             while i < values.len() {
@@ -268,8 +387,9 @@ impl WaveFile {
             file: None,
             header: Header::default(),
             chunks: Vec::new(),
-            cached_times: None,
-            cached_buckets: None,
+            time_cache: LruCache::new(TIME_CHUNK_CACHE),
+            value_cache: LruCache::new(VALUE_CHUNK_CACHE),
+            tile_cache: LruCache::new(BUCKET_TILE_CACHE),
         }
     }
 
@@ -284,8 +404,9 @@ impl WaveFile {
             wave.file = Some(opened.file);
             wave.header = opened.header;
             wave.chunks = opened.chunks;
-            wave.cached_times = None;
-            wave.cached_buckets = None;
+            wave.time_cache = LruCache::new(TIME_CHUNK_CACHE);
+            wave.value_cache = LruCache::new(VALUE_CHUNK_CACHE);
+            wave.tile_cache = LruCache::new(BUCKET_TILE_CACHE);
         });
         Ok(meta)
     }
@@ -319,23 +440,71 @@ impl WaveFile {
         if !self.ready() || n == 0 || x.is_nan() {
             return if n == 0 { -1.0 } else { 0.0 };
         }
+        self.nearest_index(x).map(|v| v as f64).unwrap_or(-1.0)
+    }
+
+    fn nearest_index(&mut self, x: f64) -> Option<usize> {
+        let n = self.header.rows as usize;
+        if !self.ready() || n == 0 || x.is_nan() {
+            return None;
+        }
         let i = self.bound_index(x, false).unwrap_or(0);
         if i <= 0 {
-            return 0.0;
+            return Some(0);
         }
         if i >= n {
-            return (n - 1) as f64;
+            return Some(n - 1);
         }
         let left = self.time_at(i - 1).unwrap_or(f64::NAN);
         let right = self.time_at(i).unwrap_or(f64::NAN);
         if !left.is_finite() || !right.is_finite() {
-            return (i - 1) as f64;
+            return Some(i - 1);
         }
         if x - left <= right - x {
-            (i - 1) as f64
+            Some(i - 1)
         } else {
-            i as f64
+            Some(i)
         }
+    }
+
+    /// Values of every channel at the sample nearest `time` (microseconds).
+    pub fn values_at(&mut self, time: f64) -> Vec<f64> {
+        let n = self.header.rows as usize;
+        let Some(index) = self.nearest_index(time) else {
+            return vec![f64::NAN; CHANNELS];
+        };
+        if index >= n {
+            return vec![f64::NAN; CHANNELS];
+        }
+        let chunk_rows = self.header.chunk_rows as usize;
+        if chunk_rows == 0 {
+            return vec![f64::NAN; CHANNELS];
+        }
+        let ci = index / chunk_rows;
+        let local = index - ci * chunk_rows;
+        if self.value_cache.find(&ci).is_some() {
+            let Some(chunk) = self.chunks.get(ci) else {
+                return vec![f64::NAN; CHANNELS];
+            };
+            let rows = chunk.rows as usize;
+            let values = self.value_cache.find(&ci).unwrap();
+            return (0..CHANNELS)
+                .map(|channel| {
+                    let value = values
+                        .get(channel * rows + local)
+                        .copied()
+                        .unwrap_or(f32::NAN);
+                    if value.is_finite() {
+                        f64::from(value)
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect();
+        }
+        (0..CHANNELS)
+            .map(|channel| self.value_at(channel, index).unwrap_or(f64::NAN))
+            .collect()
     }
 
     /// Raw value at sample index `i` for channel `s`.
@@ -444,5 +613,179 @@ impl WaveFile {
         } else {
             self.pyramid_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
         }
+    }
+
+    /// Warms the caches for a view window off the UI thread.
+    /// `opts = [x0, x1, width, density, center]`
+    pub async fn prefetch(this: Instance<Self>, opts: Vec<f64>) -> Result<(), String> {
+        if opts.len() < 5 || !opts.iter().all(|v| v.is_finite()) {
+            return Ok(());
+        }
+        let (x0, x1, width, density, center) = (opts[0], opts[1], opts[2], opts[3], opts[4]);
+        if !(x1 > x0) || !(width > 0.0) {
+            return Ok(());
+        }
+        let Some(path) = this.with(|wave| {
+            if wave.ready() && wave.header.rows > 0 {
+                Some(wave.path.clone())
+            } else {
+                None
+            }
+        }) else {
+            return Ok(());
+        };
+        let data = blocking(move || -> Result<PrefetchData, String> {
+            let opened = open_wave(&path)?;
+            let mut wave = WaveFile {
+                path,
+                file: Some(opened.file),
+                header: opened.header,
+                chunks: opened.chunks,
+                time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: LruCache::new(VALUE_CHUNK_CACHE),
+                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+            };
+            wave.prefetch_sync(x0, x1, width, density, center)?;
+            Ok(PrefetchData {
+                times: wave.time_cache.entries,
+                values: wave.value_cache.entries,
+                tiles: wave.tile_cache.entries,
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        this.with_mut(|wave| {
+            if !wave.ready() {
+                return;
+            }
+            for (ci, values) in data.times {
+                if wave.time_cache.find(&ci).is_none() {
+                    wave.time_cache.put(ci, values);
+                }
+            }
+            for (ci, values) in data.values {
+                if wave.value_cache.find(&ci).is_none() {
+                    wave.value_cache.put(ci, values);
+                }
+            }
+            for (key, buf) in data.tiles {
+                if wave.tile_cache.find(&key).is_none() {
+                    wave.tile_cache.put(key, buf);
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn prefetch_sync(
+        &mut self,
+        x0: f64,
+        x1: f64,
+        width: f64,
+        density: f64,
+        center: f64,
+    ) -> Result<(), String> {
+        if !self.ready() || self.header.rows == 0 || !(x1 > x0) || !(width > 0.0) {
+            return Ok(());
+        }
+        let density = if density.is_finite() && density > 0.0 {
+            density
+        } else {
+            1.0
+        };
+        let cols = ((width * density).ceil() as usize).max(1);
+        let n = self.header.rows as usize;
+        let i0 = self.bound_index(x0, false).unwrap_or(0).saturating_sub(1);
+        let i1 = (self
+            .bound_index(x1, true)
+            .unwrap_or(n)
+            .saturating_add(1))
+        .min(n);
+        let chunk_rows = self.header.chunk_rows as usize;
+        if chunk_rows == 0 || self.chunks.is_empty() {
+            return Ok(());
+        }
+        let chunks = self.chunks.len();
+        let mut load_chunk = vec![center, x0, x1, (x0 + x1) / 2.0];
+        let raw = i1 > i0 && i1 - i0 <= cols.saturating_mul(2);
+        if i1 > i0 {
+            let first = i0 / chunk_rows;
+            let last = (i1 - 1) / chunk_rows;
+            for ci in first..=last.min(first + 1) {
+                load_chunk.push(self.chunk_time(ci.min(chunks - 1)));
+            }
+        }
+        if raw {
+            let first = i0 / chunk_rows;
+            let last = (i1 - 1) / chunk_rows;
+            let end = last.min(first + 2);
+            for ci in first..=end {
+                self.ensure_time_chunk(ci)?;
+                self.ensure_value_chunk(ci)?;
+            }
+        }
+        for time in load_chunk {
+            if !time.is_finite() {
+                continue;
+            }
+            if let Ok(Some(index)) = self.nearest_index_result(time) {
+                let ci = (index / chunk_rows).min(chunks - 1);
+                self.ensure_time_chunk(ci)?;
+            }
+        }
+        if let Some(index) = self.nearest_index_result(center)? {
+            let ci = (index / chunk_rows).min(chunks - 1);
+            self.ensure_value_chunk(ci)?;
+        }
+        if i1 > i0 {
+            let coarse_cols = ((cols + 3) / 4).max(1);
+            let targets: Vec<usize> = if raw {
+                vec![coarse_cols]
+            } else {
+                vec![cols, coarse_cols]
+            };
+            let mut loaded: Vec<(usize, usize, usize)> = Vec::new();
+            for target_cols in targets {
+                let Some((level, b0, b1, _count)) = self.pyramid_window(i0, i1, target_cols) else {
+                    continue;
+                };
+                if loaded
+                    .iter()
+                    .any(|&(l, a, b)| l == level && a == b0 && b == b1)
+                {
+                    continue;
+                }
+                loaded.push((level, b0, b1));
+                let total = self.header.level_counts.get(level).copied().unwrap_or(0) as usize;
+                if total == 0 || b1 <= b0 {
+                    continue;
+                }
+                let first_tile = b0 / BUCKET_TILE;
+                let last_bucket = b1.min(total) - 1;
+                let last_tile = last_bucket / BUCKET_TILE;
+                let from = first_tile.saturating_sub(1);
+                let to = last_tile + 1;
+                for tile in from..=to {
+                    if tile * BUCKET_TILE < total {
+                        self.ensure_tile(level, tile)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn chunk_time(&self, index: usize) -> f64 {
+        self.chunks
+            .get(index)
+            .map(|chunk| chunk.first_time)
+            .unwrap_or(f64::NAN)
+    }
+
+    fn nearest_index_result(&mut self, time: f64) -> Result<Option<usize>, String> {
+        if !time.is_finite() {
+            return Ok(None);
+        }
+        Ok(self.nearest_index(time))
     }
 }

@@ -1,4 +1,4 @@
-import { CHANNELS, formatTimeValue, type CursorLine, type DatasetMeta, type MeasureState } from "../scopeData";
+import { CHANNELS, formatFrequency, formatTimeValue, type CursorLine, type DatasetMeta, type MeasureState } from "../scopeData";
 import { HIT_PIXELS } from "./constants";
 import type { HoverInfo, PlotHit, PlotRange } from "./types";
 
@@ -70,12 +70,14 @@ export function buildMarkerLabel(state: MeasureState, laneOf: number[], x0: numb
     for (let i = 0; i < xSorted.length - 1; i++) {
       const a = xSorted[i];
       const b = xSorted[i + 1];
-      parts.push(`${a.label}–${b.label} Δt ${formatTimeValue(Math.abs(b.time - a.time), span)}`);
+      const dt = Math.abs(b.time - a.time);
+      parts.push(`${a.label}–${b.label} Δt ${formatTimeValue(dt, span)}，f ${formatFrequency(dt)}`);
     }
     if (xSorted.length >= 3) {
       const a = xSorted[0];
       const b = xSorted[xSorted.length - 1];
-      parts.push(`${a.label}–${b.label} 总 Δt ${formatTimeValue(Math.abs(b.time - a.time), span)}`);
+      const dt = Math.abs(b.time - a.time);
+      parts.push(`${a.label}–${b.label} 总 Δt ${formatTimeValue(dt, span)}，f ${formatFrequency(dt)}`);
     }
   }
   for (const line of yLines) parts.push(`${line.label} ${line.value.toFixed(3)}`);

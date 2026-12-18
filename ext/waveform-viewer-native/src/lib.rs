@@ -1,6 +1,6 @@
 //! The app's Rust, an nshm of its own (`nsh.json` `"dependencies"`): what
-//! `App.tsx` imports from `my-app-native`. Their TypeScript declarations are
-//! generated from these types into `.nsh/types/my-app-native.d.ts`.
+//! `App.tsx` imports from `waveform-viewer-native`. Their TypeScript declarations are
+//! generated from these types into `.nsh/types/waveform-viewer-native.d.ts`.
 
 use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
@@ -9,8 +9,8 @@ use nsh_core::prelude::*;
 mod wave;
 pub use wave::WaveFile;
 
-/// What the nshm exports to TSX, imported from `my-app-native`.
-#[native_module("my-app-native")]
+/// What the nshm exports to TSX, imported from `waveform-viewer-native`.
+#[native_module("waveform-viewer-native")]
 fn native(registry: &mut Registry) {
     registry
         .register::<Badge>()
@@ -105,9 +105,22 @@ impl WaveFiles {
 
     /// Streams a CSV waveform into a precomputed `.wfm` intermediate file off the UI thread.
     pub async fn convert_csv(source_path: String, dest_path: String) -> Result<Vec<f64>, String> {
-        blocking(move || wave::convert_csv_file(&source_path, &dest_path))
-            .await
-            .map_err(|error| error.to_string())?
+        wave::set_convert_progress(&dest_path, 0.0);
+        let progress_key = dest_path.clone();
+        blocking(move || {
+            let result = wave::convert_csv_file(&source_path, &dest_path);
+            if result.is_ok() {
+                wave::set_convert_progress(&progress_key, 1.0);
+            }
+            result
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Current progress of `convert_csv` for `dest_path`, from 0 to 1.
+    pub fn convert_progress(dest_path: String) -> f64 {
+        wave::convert_progress(dest_path)
     }
 
     /// Opens the native folder picker and resolves with the selected path, or null.

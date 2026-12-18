@@ -2,6 +2,7 @@ import { Path2D, pixelRatio, type CanvasRenderingContext2D } from "nsh";
 import type { ChartTheme } from "nsh-o11y";
 import {
   CHANNELS,
+  formatFrequency,
   formatTimeValue,
   store,
   timeAxis,
@@ -21,10 +22,11 @@ export interface WaveLanesContext {
   laneAnim: () => LaneAnimState | null;
   displayRange: () => [number, number] | null;
   currentRange: () => [number, number];
+  interactive: () => boolean;
 }
 
 export function drawWaveLanes(cx: CanvasRenderingContext2D, width: number, height: number, ctx: WaveLanesContext): void {
-  const { theme, meta, lanes, laneRanges, laneHeightsPx, laneAnim, displayRange, currentRange } = ctx;
+  const { theme, meta, lanes, laneRanges, laneHeightsPx, laneAnim, displayRange, currentRange, interactive } = ctx;
   if (!(width > 0) || !(height > 0)) return;
               const t = theme();
               const m = meta();
@@ -103,7 +105,7 @@ export function drawWaveLanes(cx: CanvasRenderingContext2D, width: number, heigh
                     top: laneTop + padY,
                     width,
                     height: traceHeight,
-                    density: pixelRatio(),
+                    density: pixelRatio() * (interactive() ? 0.25 : 1),
                   });
                   if (!d) continue;
                   cx.strokeStyle = CHANNELS[channel].color;
@@ -238,7 +240,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                       Math.min(xa, xb),
                       Math.max(xa, xb),
                       arrowY,
-                      `${a.label}–${b.label} Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}`,
+                      `${a.label}–${b.label} Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}，f ${formatFrequency(Math.abs(b.time - a.time))}`,
                       i % 2 === 1
                     );
                   }
@@ -252,7 +254,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                       Math.min(xa, xb),
                       Math.max(xa, xb),
                       totalY,
-                      `${a.label}–${b.label} 总 Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}`
+                      `${a.label}–${b.label} 总 Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}，f ${formatFrequency(Math.abs(b.time - a.time))}`
                     );
                   }
                 }

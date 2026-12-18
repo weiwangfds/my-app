@@ -18,6 +18,8 @@ const OFF_STEP: usize = 72;
 const OFF_RANGES: usize = 80;
 const OFF_LEVEL_OFFSETS: usize = OFF_RANGES + CHANNELS * 16;
 const OFF_LEVEL_COUNTS: usize = OFF_LEVEL_OFFSETS + MAX_LEVELS * 8;
+const OFF_SOURCE_SIZE: usize = OFF_LEVEL_COUNTS + MAX_LEVELS * 8;
+const OFF_SOURCE_MTIME: usize = OFF_SOURCE_SIZE + 8;
 
 #[inline]
 pub(crate) fn put_u32(buf: &mut [u8], at: usize, value: u32) {
@@ -72,6 +74,8 @@ pub(crate) struct Header {
     pub(crate) ranges: [(f64, f64); CHANNELS],
     pub(crate) level_offsets: [u64; MAX_LEVELS],
     pub(crate) level_counts: [u64; MAX_LEVELS],
+    pub(crate) source_size: u64,
+    pub(crate) source_mtime: u64,
 }
 
 impl Default for Header {
@@ -88,6 +92,8 @@ impl Default for Header {
             ranges: [(f64::INFINITY, f64::NEG_INFINITY); CHANNELS],
             level_offsets: [0; MAX_LEVELS],
             level_counts: [0; MAX_LEVELS],
+            source_size: 0,
+            source_mtime: 0,
         }
     }
 }
@@ -114,6 +120,8 @@ impl Header {
             put_u64(&mut buf, OFF_LEVEL_OFFSETS + l * 8, self.level_offsets[l]);
             put_u64(&mut buf, OFF_LEVEL_COUNTS + l * 8, self.level_counts[l]);
         }
+        put_u64(&mut buf, OFF_SOURCE_SIZE, self.source_size);
+        put_u64(&mut buf, OFF_SOURCE_MTIME, self.source_mtime);
         buf
     }
 
@@ -154,6 +162,8 @@ impl Header {
             ranges,
             level_offsets,
             level_counts,
+            source_size: get_u64(buf, OFF_SOURCE_SIZE),
+            source_mtime: get_u64(buf, OFF_SOURCE_MTIME),
         };
         if header.chunk_rows == 0 || header.pyramid_levels as usize > MAX_LEVELS {
             return Err("波形文件头损坏".into());

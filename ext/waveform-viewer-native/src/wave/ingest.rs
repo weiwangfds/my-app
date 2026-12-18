@@ -380,7 +380,14 @@ fn flush_chunk(
     Ok(())
 }
 
-fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, String> {
+fn ingest_csv(
+    src: File,
+    tmp_path: &Path,
+    tmp_base: &Path,
+    source_size: u64,
+    source_mtime: u64,
+    progress_key: &str,
+) -> Result<Header, String> {
     let mut out_file = File::create(tmp_path).map_err(|e| format!("创建临时波形文件失败：{e}"))?;
     out_file
         .write_all(&vec![0u8; HEADER_SIZE])
@@ -400,6 +407,9 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
     let mut span = 0.0f64;
     let mut first_times = [f64::NAN; 2];
     let mut ranges = [(f64::INFINITY, f64::NEG_INFINITY); CHANNELS];
+    let total_bytes = source_size.max(1);
+    let mut read_bytes = 0u64;
+    let mut reported_bytes = 0u64;
 
     loop {
         line.clear();
@@ -408,6 +418,12 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
             .map_err(|e| format!("读取 CSV 失败：{e}"))?;
         if read == 0 {
             break;
+        }
+        read_bytes += read as u64;
+        if read_bytes.saturating_sub(reported_bytes) >= 131_072 {
+            reported_bytes = read_bytes;
+            let progress = ((read_bytes as f64 / total_bytes as f64) * 0.9).min(0.9);
+            super::set_convert_progress(progress_key, progress);
         }
         while matches!(line.last(), Some(b'\n' | b'\r')) {
             line.pop();
@@ -485,6 +501,7 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
 
     flush_chunk(&mut out, &mut current_offset, &mut scratch, &mut chunks)?;
     let level_count = pyramid.finish()?;
+    super::set_convert_progress(progress_key, 0.9);
     out.flush().map_err(|e| format!("刷新波形文件失败：{e}"))?;
     let raw_file = out
         .into_inner()
@@ -503,6 +520,8 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
         let copied = io::copy(&mut level_reader, &mut tail)
             .map_err(|e| format!("合并金字塔文件失败：{e}"))?;
         current_size += copied;
+        let done = (level + 1) as f64 / level_count.max(1) as f64;
+        super::set_convert_progress(progress_key, 0.9 + done * 0.08);
     }
 
     let chunk_index_offset = current_size;
@@ -541,6 +560,8 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
         ranges,
         level_offsets,
         level_counts,
+        source_size,
+        source_mtime,
     };
     final_file
         .seek(SeekFrom::Start(0))
@@ -554,7 +575,27 @@ fn ingest_csv(src: File, tmp_path: &Path, tmp_base: &Path) -> Result<Header, Str
     Ok(header)
 }
 
+fn source_stamp(source: &fs::Metadata) -> (u64, u64) {
+    let mtime = source
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    (source.len(), mtime)
+}
+
 pub fn convert_csv_file(source_path: &str, dest_path: &str) -> Result<Vec<f64>, String> {
+    let src_meta = fs::metadata(source_path).map_err(|e| format!("无法读取源 CSV：{e}"))?;
+    let (source_size, source_mtime) = source_stamp(&src_meta);
+    if let Ok(existing) = super::format::open_wave(dest_path) {
+        if existing.header.source_size == source_size
+            && existing.header.source_mtime == source_mtime
+            && source_mtime != 0
+        {
+            return Ok(existing.header.meta_vec());
+        }
+    }
     let src = File::open(source_path).map_err(|e| format!("无法读取源 CSV：{e}"))?;
     let dest = Path::new(dest_path);
     if let Some(parent) = dest.parent() {
@@ -575,7 +616,7 @@ pub fn convert_csv_file(source_path: &str, dest_path: &str) -> Result<Vec<f64>, 
         name.push(format!(".lvl{level}"));
         cleanup.0.push(PathBuf::from(name));
     }
-    let header = ingest_csv(src, &tmp_path, &tmp_path)?;
+    let header = ingest_csv(src, &tmp_path, &tmp_path, source_size, source_mtime, dest_path)?;
     fs::rename(&tmp_path, dest_path).map_err(|e| format!("保存波形文件失败：{e}"))?;
     Ok(header.meta_vec())
 }

@@ -1,4 +1,5 @@
-import { createMotion, Image, motions, Scroll, Text, View } from "nsh";
+import { createMotion, Image, motions, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import appIcon from "../icon.svg";
 import { ThemeToggle } from "./appearance";
 import { primaryButton, secondaryButton } from "./ui/styles";
@@ -8,11 +9,29 @@ export interface WaveformFile {
   path: string;
   size: number;
   mtimeMs: number;
+  meta?: WaveFileMeta;
 }
 
 export interface Notice {
   kind: "info" | "error";
   text: string;
+}
+
+export interface WaveFileMeta {
+  remark: string;
+  tags: string[];
+}
+
+export interface BuildTask {
+  id: string;
+  name: string;
+  sourcePath: string;
+  destPath: string;
+  size: number;
+  uploadedAt: number;
+  status: "queued" | "converting" | "error";
+  progress: number;
+  error: string | null;
 }
 
 function formatSize(bytes: number): string {
@@ -37,14 +56,54 @@ export interface WaveLibraryProps {
   error: string | null;
   notice: Notice | null;
   uploading: boolean;
+  builds: BuildTask[];
   onUpload: () => void;
   onRefresh: () => void;
   onChangeStorage: () => void;
   onOpen: (file: WaveformFile) => void;
+  onRename: (file: WaveformFile, nextName: string) => void;
+  onDelete: (file: WaveformFile) => void;
+  onSaveMeta: (file: WaveformFile, next: WaveFileMeta) => void;
+  onRetryBuild: (task: BuildTask) => void;
+  onDismissBuild: (task: BuildTask) => void;
 }
+
+const parseTags = (raw: string): string[] => {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const part of raw.split(/[,，\s]+/)) {
+    const tag = part.trim().replace(/^#+/, "");
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+};
+
+const smallButton = {
+  ...secondaryButton,
+  minWidth: 0,
+  paddingLeft: 9,
+  paddingRight: 9,
+  paddingTop: 5,
+  paddingBottom: 5,
+  borderRadius: 7,
+} as const;
+
+const dangerButton = {
+  ...smallButton,
+  borderColor: "rgba(220,38,38,0.35)",
+  backgroundColor: "rgba(220,38,38,0.08)",
+} as const;
 
 export function WaveLibrary(props: WaveLibraryProps) {
   const motion = createMotion({ enter: { ...motions.fadeInUp, duration: 220 } });
+  const editingName = signal<string | null>(null);
+  const nameDraft = signal("");
+  const editingMeta = signal<string | null>(null);
+  const remarkDraft = signal("");
+  const tagsDraft = signal("");
+  const confirmDelete = signal<string | null>(null);
   return (
     <View testID="home-screen" class="bg-background" style={{ ...motion.style, flex: 1 }}>
       <View style={{ flex: 1, flexDirection: "column", padding: 16, gap: 12 }}>
@@ -313,15 +372,20 @@ export function WaveLibrary(props: WaveLibraryProps) {
           ) : (
             <Scroll style={{ flex: 1 }}>
               <View style={{ flexDirection: "column", gap: 8, padding: 8 }}>
-                <Each of={props.files} key={(file) => file.path}>
-                  {(file) => {
-                    const item = file();
+                <Each of={props.builds} key={(task) => task.id}>
+                  {(build) => {
+                    const task = build();
+                    const percent =
+                      task.status === "error" ? 100 : Math.round(Math.max(0, Math.min(1, task.progress)) * 100);
+                    const statusText =
+                      task.status === "error"
+                        ? `解析失败：${task.error ?? "未知错误"}`
+                        : task.status === "queued"
+                          ? "等待解析构建…"
+                          : `正在解析构建 ${percent}% · 完成后可打开`;
                     return (
                       <View
-                        testID={`wave-file-${item.name}`}
-                        role="button"
-                        accessibilityLabel={item.name}
-                        onPress={() => props.onOpen(item)}
+                        testID={`wave-building-${task.name}`}
                         class="bg-background border border-border"
                         style={{
                           flexDirection: "row",
@@ -332,13 +396,8 @@ export function WaveLibrary(props: WaveLibraryProps) {
                           paddingTop: 10,
                           paddingBottom: 10,
                           borderRadius: 10,
-                          cursor: "pointer",
-                          transitionProperty: "background-color, border-color, transform",
-                          transitionDuration: 150,
-                          transitionTimingFunction: "ease-out",
+                          opacity: task.status === "error" ? 0.95 : 0.88,
                         }}
-                        hoverStyle={{ backgroundColor: "rgba(59,130,246,0.06)" }}
-                        activeStyle={{ opacity: 0.78, transform: "scale(0.995)" }}
                       >
                         <View
                           class="bg-accent border border-border"
@@ -354,17 +413,482 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             CSV
                           </Text>
                         </View>
-                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
-                            {item.name}
+                        <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
+                              {task.name}
+                            </Text>
+                            <Text
+                              testID={`wave-building-percent-${task.name}`}
+                              class={task.status === "error" ? "text-destructive" : "text-primary"}
+                              style={{ fontSize: 11, fontWeight: "700", fontVariant: ["tabular-nums"] }}
+                            >
+                              {task.status === "error" ? "失败" : task.status === "queued" ? "排队中" : `${percent}%`}
+                            </Text>
+                          </View>
+                          <Text
+                            testID={`wave-building-status-${task.name}`}
+                            class={task.status === "error" ? "text-destructive" : "text-muted-foreground"}
+                            style={{ fontSize: 11 }}
+                          >
+                            {statusText}
                           </Text>
-                          <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-                            {`${formatSize(item.size)}${item.mtimeMs > 0 ? ` · ${formatTime(item.mtimeMs)}` : ""}`}
-                          </Text>
+                          {task.status === "error" ? null : (
+                            <View
+                              style={{
+                                height: 5,
+                                borderRadius: 3,
+                                backgroundColor: "rgba(127,127,127,0.16)",
+                                overflow: "hidden",
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: `${task.status === "queued" ? 0 : percent}%`,
+                                  height: 5,
+                                  borderRadius: 3,
+                                  backgroundColor: "#3b82f6",
+                                  transitionProperty: "width",
+                                  transitionDuration: 120,
+                                  transitionTimingFunction: "linear",
+                                }}
+                              />
+                            </View>
+                          )}
                         </View>
-                        <Text class="text-primary" style={{ fontSize: 12, fontWeight: "600" }}>
-                          打开 →
-                        </Text>
+                        {task.status === "error" ? (
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                            <View
+                              role="button"
+                              testID={`wave-build-retry-${task.name}`}
+                              accessibilityLabel={`重试解析 ${task.name}`}
+                              onPress={() => props.onRetryBuild(task)}
+                              class="bg-secondary border border-border"
+                              style={{ ...smallButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                重试
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              testID={`wave-build-dismiss-${task.name}`}
+                              accessibilityLabel={`移除解析失败项 ${task.name}`}
+                              onPress={() => props.onDismissBuild(task)}
+                              style={{ ...dangerButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(220,38,38,0.16)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-destructive" style={{ fontSize: 11, fontWeight: "600" }}>
+                                移除
+                              </Text>
+                            </View>
+                          </View>
+                        ) : (
+                          <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                            构建中不可打开
+                          </Text>
+                        )}
+                      </View>
+                    );
+                  }}
+                </Each>
+                <Each of={props.files} key={(file) => file.path}>
+                  {(file) => {
+                    const item = file();
+                    const meta = item.meta;
+                    const tags = meta?.tags ?? [];
+                    const remark = meta?.remark ?? "";
+                    const closeEditors = () => {
+                      editingName.set(null);
+                      editingMeta.set(null);
+                      confirmDelete.set(null);
+                    };
+                    const submitRename = () => {
+                      const next = nameDraft().trim();
+                      if (next && next !== item.name) props.onRename(item, next);
+                      editingName.set(null);
+                    };
+                    const submitMeta = () => {
+                      props.onSaveMeta(item, {
+                        remark: remarkDraft().trim(),
+                        tags: parseTags(tagsDraft()),
+                      });
+                      editingMeta.set(null);
+                    };
+                    return (
+                      <View
+                        testID={`wave-file-card-${item.name}`}
+                        class="bg-background border border-border"
+                        style={{
+                          flexDirection: "column",
+                          gap: 8,
+                          paddingLeft: 12,
+                          paddingRight: 12,
+                          paddingTop: 10,
+                          paddingBottom: 10,
+                          borderRadius: 10,
+                        }}
+                      >
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                          <View
+                            testID={`wave-file-${item.name}`}
+                            role="button"
+                            accessibilityLabel={item.name}
+                            onPress={() => props.onOpen(item)}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 12,
+                              borderRadius: 8,
+                              cursor: "pointer",
+                              transitionProperty: "opacity, transform",
+                              transitionDuration: 150,
+                              transitionTimingFunction: "ease-out",
+                            }}
+                            hoverStyle={{ backgroundColor: "rgba(59,130,246,0.06)" }}
+                            activeStyle={{ opacity: 0.78, transform: "scale(0.995)" }}
+                          >
+                            <View
+                              class="bg-accent border border-border"
+                              style={{
+                                width: 38,
+                                height: 38,
+                                borderRadius: 10,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text class="text-accent-foreground" style={{ fontSize: 9, fontWeight: "700" }}>
+                                CSV
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                              <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
+                                {item.name}
+                              </Text>
+                              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                                {`${formatSize(item.size)}${item.mtimeMs > 0 ? ` · 上传于 ${formatTime(item.mtimeMs)}` : ""}`}
+                              </Text>
+                            </View>
+                            <Text class="text-primary" style={{ fontSize: 12, fontWeight: "600" }}>
+                              打开 →
+                            </Text>
+                          </View>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 5,
+                              flexWrap: "wrap",
+                              justifyContent: "flex-end",
+                            }}
+                          >
+                            <View
+                              role="button"
+                              testID={`wave-rename-${item.name}`}
+                              accessibilityLabel={`重命名 ${item.name}`}
+                              onPress={() => {
+                                closeEditors();
+                                nameDraft.set(item.name);
+                                editingName.set(item.name);
+                              }}
+                              class="bg-secondary border border-border"
+                              style={{ ...smallButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                重命名
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              testID={`wave-meta-${item.name}`}
+                              accessibilityLabel={`编辑标签和备注 ${item.name}`}
+                              onPress={() => {
+                                closeEditors();
+                                remarkDraft.set(remark);
+                                tagsDraft.set(tags.join(", "));
+                                editingMeta.set(item.name);
+                              }}
+                              class="bg-secondary border border-border"
+                              style={{ ...smallButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                标签/备注
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              testID={`wave-delete-${item.name}`}
+                              accessibilityLabel={`删除 ${item.name}`}
+                              onPress={() => {
+                                closeEditors();
+                                confirmDelete.set(item.name);
+                              }}
+                              style={{ ...dangerButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(220,38,38,0.16)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-destructive" style={{ fontSize: 11, fontWeight: "600" }}>
+                                删除
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+
+                        {tags.length > 0 || remark ? (
+                          <View style={{ flexDirection: "column", gap: 4, paddingLeft: 50 }}>
+                            {tags.length > 0 ? (
+                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                                <Each of={tags} key={(tag) => tag}>
+                                  {(tag) => (
+                                    <View
+                                      class="bg-accent border border-border"
+                                      style={{
+                                        paddingLeft: 7,
+                                        paddingRight: 7,
+                                        paddingTop: 1,
+                                        paddingBottom: 1,
+                                        borderRadius: 999,
+                                      }}
+                                    >
+                                      <Text class="text-accent-foreground" style={{ fontSize: 10, fontWeight: "600" }}>
+                                        {`#${tag()}`}
+                                      </Text>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            ) : null}
+                            {remark ? (
+                              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                                {`备注：${remark}`}
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        <If when={editingName() === item.name}>
+                          <View
+                            testID={`wave-rename-editor-${item.name}`}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 8,
+                              paddingTop: 8,
+                              borderTopWidth: 1,
+                              borderTopColor: "rgba(127,127,127,0.14)",
+                            }}
+                          >
+                            <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                              新文件名
+                            </Text>
+                            <Input
+                              testID={`wave-rename-input-${item.name}`}
+                              class="text-foreground border border-border bg-background"
+                              value={nameDraft()}
+                              autoFocus
+                              selectTextOnFocus
+                              maxLength={120}
+                              onChange={(e) => nameDraft.set(e.value)}
+                              onSubmit={submitRename}
+                              style={{
+                                flex: 1,
+                                height: 30,
+                                paddingLeft: 9,
+                                paddingRight: 9,
+                                fontSize: 12,
+                                borderRadius: 7,
+                              }}
+                            />
+                            <View
+                              role="button"
+                              testID={`wave-rename-save-${item.name}`}
+                              accessibilityLabel="保存文件名"
+                              onPress={submitRename}
+                              class="bg-primary"
+                              style={{
+                                ...smallButton,
+                                borderWidth: 0,
+                                cursor: "pointer",
+                              }}
+                              hoverStyle={{ opacity: 0.88 }}
+                              activeStyle={{ transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                保存
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              testID={`wave-rename-cancel-${item.name}`}
+                              accessibilityLabel="取消重命名"
+                              onPress={() => editingName.set(null)}
+                              class="bg-secondary border border-border"
+                              style={{ ...smallButton, cursor: "pointer" }}
+                              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                            >
+                              <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                取消
+                              </Text>
+                            </View>
+                          </View>
+                        </If>
+
+                        <If when={editingMeta() === item.name}>
+                          <View
+                            testID={`wave-meta-editor-${item.name}`}
+                            style={{
+                              flexDirection: "column",
+                              gap: 7,
+                              paddingTop: 8,
+                              borderTopWidth: 1,
+                              borderTopColor: "rgba(127,127,127,0.14)",
+                            }}
+                          >
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", width: 52 }}>
+                                标签
+                              </Text>
+                              <Input
+                                testID={`wave-tags-input-${item.name}`}
+                                class="text-foreground border border-border bg-background"
+                                value={tagsDraft()}
+                                placeholder="用逗号或空格分隔，例如：电源, 时序"
+                                onChange={(e) => tagsDraft.set(e.value)}
+                                onSubmit={submitMeta}
+                                style={{
+                                  flex: 1,
+                                  height: 30,
+                                  paddingLeft: 9,
+                                  paddingRight: 9,
+                                  fontSize: 12,
+                                  borderRadius: 7,
+                                }}
+                              />
+                            </View>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", width: 52 }}>
+                                备注
+                              </Text>
+                              <Input
+                                testID={`wave-remark-input-${item.name}`}
+                                class="text-foreground border border-border bg-background"
+                                value={remarkDraft()}
+                                placeholder="添加关于此波形的说明"
+                                maxLength={300}
+                                onChange={(e) => remarkDraft.set(e.value)}
+                                onSubmit={submitMeta}
+                                style={{
+                                  flex: 1,
+                                  height: 30,
+                                  paddingLeft: 9,
+                                  paddingRight: 9,
+                                  fontSize: 12,
+                                  borderRadius: 7,
+                                }}
+                              />
+                            </View>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                              <View
+                                role="button"
+                                testID={`wave-meta-save-${item.name}`}
+                                accessibilityLabel="保存标签和备注"
+                                onPress={submitMeta}
+                                class="bg-primary"
+                                style={{
+                                  ...smallButton,
+                                  borderWidth: 0,
+                                  cursor: "pointer",
+                                }}
+                                hoverStyle={{ opacity: 0.88 }}
+                                activeStyle={{ transform: "scale(0.97)" }}
+                              >
+                                <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                  保存标签/备注
+                                </Text>
+                              </View>
+                              <View
+                                role="button"
+                                testID={`wave-meta-cancel-${item.name}`}
+                                accessibilityLabel="取消编辑标签和备注"
+                                onPress={() => editingMeta.set(null)}
+                                class="bg-secondary border border-border"
+                                style={{ ...smallButton, cursor: "pointer" }}
+                                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                              >
+                                <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                  取消
+                                </Text>
+                              </View>
+                            </View>
+                          </View>
+                        </If>
+
+                        <If when={confirmDelete() === item.name}>
+                          <View
+                            testID={`wave-delete-confirm-${item.name}`}
+                            class="border border-destructive/30 bg-destructive/10"
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 10,
+                              paddingLeft: 10,
+                              paddingRight: 10,
+                              paddingTop: 7,
+                              paddingBottom: 7,
+                              borderRadius: 8,
+                            }}
+                          >
+                            <Text class="text-destructive" style={{ fontSize: 11, fontWeight: "600" }}>
+                              {`确认删除 ${item.name}？此操作会移除对应的波形缓存和 CSV 文件。`}
+                            </Text>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                              <View
+                                role="button"
+                                testID={`wave-delete-confirm-button-${item.name}`}
+                                accessibilityLabel="确认删除"
+                                onPress={() => {
+                                  props.onDelete(item);
+                                  confirmDelete.set(null);
+                                }}
+                                class="bg-destructive"
+                                style={{ ...smallButton, borderWidth: 0, cursor: "pointer" }}
+                                hoverStyle={{ opacity: 0.88 }}
+                                activeStyle={{ transform: "scale(0.97)" }}
+                              >
+                                <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                  确认删除
+                                </Text>
+                              </View>
+                              <View
+                                role="button"
+                                testID={`wave-delete-cancel-${item.name}`}
+                                accessibilityLabel="取消删除"
+                                onPress={() => confirmDelete.set(null)}
+                                class="bg-secondary border border-border"
+                                style={{ ...smallButton, cursor: "pointer" }}
+                                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                              >
+                                <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                                  取消
+                                </Text>
+                              </View>
+                            </View>
+                          </View>
+                        </If>
                       </View>
                     );
                   }}
