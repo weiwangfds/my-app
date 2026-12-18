@@ -26,6 +26,7 @@ import {
   buildHoverInfo,
   buildMarkerLabel,
   hitTestMeasurement,
+  hitsWaveformEnvelope,
 } from "./scope/labels";
 import {
   buildChannelLanes,
@@ -495,6 +496,29 @@ export function ScopeChart(props: ScopeChartProps) {
     });
   });
 
+  const overWaveform = computed(() => {
+    const [x0, x1] = currentRange();
+    return hitsWaveformEnvelope({
+      frac: cursorFrac(),
+      meta: meta(),
+      plotWidth,
+      plotHeight,
+      lanes: lanes(),
+      laneAtY,
+      laneRanges: laneRanges(),
+      lanePixelBounds,
+      x0,
+      x1,
+      sample: sampleChannel,
+      extent: (channel, time, halfSpan) => {
+        const i0 = store.lowerBound(time - halfSpan);
+        const i1 = store.upperBound(time + halfSpan);
+        if (!(i1 > i0)) return [NaN, NaN];
+        return store.extent(channel, i0, i1);
+      },
+    });
+  });
+
   const markerLabel = computed(() => {
     if (!meta()) return "";
     const [x0, x1] = currentRange();
@@ -646,7 +670,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (hit === "xLine") return "col-resize";
     if (hit === "yLine") return "row-resize";
     if (hit === "xArrow" || hit === "yArrow") return "move";
-    if (hoverInfo()) return "crosshair";
+    if (overWaveform()) return "crosshair";
     return "grab";
   };
 

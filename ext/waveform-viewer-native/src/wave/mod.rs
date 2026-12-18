@@ -302,16 +302,16 @@ impl WaveFile {
         if level >= MAX_LEVELS || channel >= CHANNELS {
             return Ok((f32::INFINITY, f32::NEG_INFINITY));
         }
-        let offset = self.header.level_offsets[level]
-            + (bucket as u64) * BUCKET_BYTES as u64
-            + 12
-            + (channel as u64) * 16;
-        let file = self.opened_file()?;
-        file.seek(SeekFrom::Start(offset))
-            .map_err(|e| e.to_string())?;
-        let mut buf = [0u8; 8];
-        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
-        Ok((get_f32(&buf, 0), get_f32(&buf, 4)))
+        let tile = bucket / BUCKET_TILE;
+        self.ensure_tile(level, tile)?;
+        let Some(buf) = self.tile_cache.find(&(level, tile)) else {
+            return Ok((f32::INFINITY, f32::NEG_INFINITY));
+        };
+        let offset = (bucket - tile * BUCKET_TILE) * BUCKET_BYTES + 12 + channel * 16;
+        if offset + 8 > buf.len() {
+            return Ok((f32::INFINITY, f32::NEG_INFINITY));
+        }
+        Ok((get_f32(buf, offset), get_f32(buf, offset + 4)))
     }
 
     fn minmax_index_range(
