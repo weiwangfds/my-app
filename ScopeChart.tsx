@@ -1,4 +1,4 @@
-import { Canvas, computed, Path2D, pixelRatio, Scroll, signal, Text, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
+import { Canvas, computed, effect, Path2D, pixelRatio, Scroll, signal, Text, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { resolveTheme } from "nsh-o11y";
 import {
@@ -21,6 +21,7 @@ const AXIS_HEIGHT = 28;
 const HIT_PIXELS = 10;
 const MIN_LANE_HEIGHT = 48;
 const MIN_CHANNEL_ROW_HEIGHT = 26;
+const LANE_REORDER_MS = 200;
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
 export interface ScopeChartProps {
@@ -77,6 +78,21 @@ export function ScopeChart(props: ScopeChartProps) {
   const hoveredResize = signal<number | null>(null);
   const plotGesture = signal<PlotGesture | null>(null);
   const hoverHit = signal<PlotHit["kind"] | null>(null);
+  const laneAnim = signal<{ progress: number; from: Record<string, { top: number; height: number }> } | null>(null);
+  let laneAnimFrame: number | undefined;
+  const displayRange = signal<[number, number] | null>(null);
+  let viewAnimFrame: number | undefined;
+  let viewAnimTarget: [number, number] | null = null;
+  const cancelViewAnimation = () => {
+    cancelAnimationFrame(viewAnimFrame);
+    viewAnimFrame = undefined;
+    viewAnimTarget = null;
+    displayRange.set(null);
+  };
+  effect(() => {
+    const view = props.view();
+    if (viewAnimTarget && view !== viewAnimTarget) cancelViewAnimation();
+  });
   let contentRef: ViewRef | null = null;
   let laneDrag: { from: number; containerTop: number; heights: number[] } | null = null;
   let resizeDrag:
@@ -170,7 +186,38 @@ export function ScopeChart(props: ScopeChartProps) {
   const setViewRange = (a: number, b: number) => {
     const m = meta();
     if (!m || !(m.span > 0)) return;
+    cancelViewAnimation();
     props.view.set(clampView(a, b, m.span));
+  };
+
+  const animateViewRange = (a: number, b: number) => {
+    const m = meta();
+    if (!m || !(m.span > 0)) return;
+    const target = clampView(a, b, m.span);
+    const start = currentRange();
+    if (Math.abs(target[0] - start[0]) < 1e-9 && Math.abs(target[1] - start[1]) < 1e-9) return;
+    cancelAnimationFrame(viewAnimFrame);
+    viewAnimTarget = target;
+    props.view.set(target);
+    displayRange.set(start);
+    let began: number | null = null;
+    const step = (time: number) => {
+      if (began === null) began = time;
+      const raw = Math.min(1, (time - began) / 260);
+      if (raw >= 1) {
+        displayRange.set(null);
+        viewAnimFrame = undefined;
+        viewAnimTarget = null;
+        return;
+      }
+      const eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      displayRange.set([
+        start[0] + (target[0] - start[0]) * eased,
+        start[1] + (target[1] - start[1]) * eased,
+      ]);
+      viewAnimFrame = requestAnimationFrame(step);
+    };
+    viewAnimFrame = requestAnimationFrame(step);
   };
 
   const makeRange = (min: number, max: number) => {
@@ -290,7 +337,7 @@ export function ScopeChart(props: ScopeChartProps) {
 
   const updateCursor = (x: number, y: number) => {
     if (!(plotWidth > 0) || !(plotHeight > 0)) return;
-    if (props.boxZoom()) {
+    if (props.boxZoom() || displayRange() !== null) {
       cursorFrac.set(null);
       hoverHit.set(null);
       return;
@@ -306,6 +353,7 @@ export function ScopeChart(props: ScopeChartProps) {
   const zoomAt = (fraction: number, factor: number) => {
     const m = meta();
     if (!m || !(m.span > 0)) return;
+    cancelViewAnimation();
     props.view.set(zoomRange(currentRange(), m.span, factor, fraction));
   };
 
@@ -493,6 +541,7 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   const onGrant = (e: GestureResponderEvent) => {
+    cancelViewAnimation();
     if (props.boxZoom() || e.modifiers.shift) {
       if (!(plotWidth > 0) || !(plotHeight > 0)) return false;
       const x = Math.min(plotWidth, Math.max(0, e.locationX));
@@ -576,7 +625,7 @@ export function ScopeChart(props: ScopeChartProps) {
     const [x0, x1] = currentRange();
     const span = x1 - x0;
     if (!(span > 0)) return;
-    setViewRange(x0 + (left / plotWidth) * span, x0 + (right / plotWidth) * span);
+    animateViewRange(x0 + (left / plotWidth) * span, x0 + (right / plotWidth) * span);
     props.boxZoom.set(false);
   };
 
@@ -756,13 +805,37 @@ export function ScopeChart(props: ScopeChartProps) {
     const fromG = fromEntry.groupIndex;
     const toG = toEntry.groupIndex;
     if (fromG < 0 || toG < 0 || fromG >= gs.length || toG >= gs.length) return;
-    contentRef?.animateLayout({ type: "easeInEaseOut", duration: 180 });
+    const oldHeights = laneHeightsPx();
+    const from: Record<string, { top: number; height: number }> = {};
+    let oldTop = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const height = oldHeights[i] ?? 0;
+      from[entries[i].channels.join(",")] = { top: oldTop, height };
+      oldTop += height;
+    }
+    contentRef?.animateLayout({ type: "easeInEaseOut", duration: LANE_REORDER_MS });
     const [movedG] = gs.splice(fromG, 1);
     const [movedH] = hs.splice(fromG, 1);
     gs.splice(toG, 0, movedG);
     hs.splice(toG, 0, movedH ?? 1);
     props.groups.set(gs);
     props.heights.set(hs);
+    cancelAnimationFrame(laneAnimFrame);
+    laneAnim.set({ progress: 0, from });
+    let start: number | null = null;
+    const step = (time: number) => {
+      if (start === null) start = time;
+      const raw = Math.min(1, (time - start) / LANE_REORDER_MS);
+      if (raw >= 1) {
+        laneAnim.set(null);
+        laneAnimFrame = undefined;
+        return;
+      }
+      const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+      laneAnim.set({ progress: eased, from });
+      laneAnimFrame = requestAnimationFrame(step);
+    };
+    laneAnimFrame = requestAnimationFrame(step);
   };
 
   function onResizeGrant(laneIndex: number, e: GestureResponderEvent): boolean {
@@ -856,42 +929,42 @@ export function ScopeChart(props: ScopeChartProps) {
           testID="channel-labels"
           style={{ width: gutterWidth(), height: contentHeight(), flexDirection: "column" }}
         >
-          <Each of={laneEntries()} key={(entry) => `${entry.groupIndex}:${entry.channels.join(",")}`}>
+          <Each of={laneEntries()} key={(entry) => entry.channels.join(",")}>
             {(entry, laneIndex) => {
               const info = entry();
               const channels = info.channels;
-              const idx = laneIndex();
-              const total = laneEntries().length;
+              const idx = () => laneIndex();
+              const total = () => laneEntries().length;
               const many = channels.length > 1;
               return (
                 <View
-                  testID={`lane-label-${idx + 1}`}
+                  testID={`lane-label-${idx() + 1}`}
                   accessibilityLabel={channels.map((c) => CHANNELS[c].label).join(" + ")}
                   style={{
-                    height: laneHeightsPx()[idx] ?? 0,
+                    height: laneHeightsPx()[idx()] ?? 0,
                     position: "relative",
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 5,
                     paddingLeft: 8,
                     paddingRight: 8,
-                    cursor: draggingLane() === idx ? "grabbing" : "grab",
-                    transitionProperty: "all",
+                    cursor: draggingLane() === idx() ? "grabbing" : "grab",
+                    transitionProperty: "background-color, border-color, opacity, transform",
                     transitionDuration: 160,
                     transitionTimingFunction: "ease-out",
-                    transform: draggingLane() === idx ? "scale(1.01)" : "none",
+                    transform: draggingLane() === idx() ? "scale(1.01)" : "none",
                     backgroundColor:
-                      draggingLane() !== null && dropTarget() === idx && draggingLane() !== idx
+                      draggingLane() !== null && dropTarget() === idx() && draggingLane() !== idx()
                         ? "rgba(59,130,246,0.14)"
                         : "transparent",
-                    opacity: draggingLane() !== null && draggingLane() !== idx ? 0.45 : 1,
-                    borderBottomWidth: idx < total - 1 ? 1 : 0,
+                    opacity: draggingLane() !== null && draggingLane() !== idx() ? 0.45 : 1,
+                    borderBottomWidth: idx() < total() - 1 ? 1 : 0,
                     borderBottomColor: theme().grid,
-                    zIndex: draggingLane() === idx ? 2 : 1,
+                    zIndex: draggingLane() === idx() ? 2 : 1,
                   }}
                   hoverStyle={draggingLane() === null ? { backgroundColor: "rgba(127,127,127,0.08)" } : undefined}
                   onStartShouldSetResponder={() => true}
-                  onResponderGrant={(e) => onLaneGrant(idx, e)}
+                  onResponderGrant={(e) => onLaneGrant(idx(), e)}
                   onResponderMove={(e) => onLaneMove(e)}
                   onResponderRelease={() => onLaneRelease()}
                   onResponderTerminate={() => {
@@ -977,86 +1050,87 @@ export function ScopeChart(props: ScopeChartProps) {
               );
             }}
           </Each>
-          <Each of={laneEntries()} key={(entry, index) => `${entry.groupIndex}:${entry.channels.join(",")}:${index}`}>
+          <Each of={laneEntries()} key={(entry) => entry.channels.join(",")}>
             {(entry, laneIndex) => {
-              const idx = laneIndex();
-              const total = laneEntries().length;
-              if (idx >= total - 1) return <View />;
+              const idx = () => laneIndex();
+              const total = () => laneEntries().length;
               return (
-                <View
-                  testID={`lane-resize-${idx + 1}`}
-                  accessibilityLabel="拖动调整通道高度"
-                  role="button"
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    width: gutterWidth(),
-                    top: resizeTop(idx),
-                    height: 10,
-                    zIndex: 4,
-                    cursor: "row-resize",
-                    justifyContent: "center",
-                    alignItems: "center",
-                    backgroundColor:
-                      draggingResize() === idx
-                        ? "rgba(59,130,246,0.16)"
-                        : hoveredResize() === idx
-                          ? "rgba(127,127,127,0.08)"
-                          : "transparent",
-                    transitionProperty: "colors",
-                    transitionDuration: 140,
-                    transitionTimingFunction: "ease-out",
-                  }}
-                  onMouseEnter={() => hoveredResize.set(idx)}
-                  onMouseLeave={() => {
-                    if (hoveredResize() === idx) hoveredResize.set(null);
-                  }}
-                  onStartShouldSetResponder={() => true}
-                  onResponderGrant={(e) => {
-                    onResizeGrant(idx, e);
-                    return true;
-                  }}
-                  onResponderMove={(e) => onResizeMove(e)}
-                  onResponderRelease={stopResize}
-                  onResponderTerminate={stopResize}
-                >
+                <If when={idx() < total() - 1}>
                   <View
+                    testID={`lane-resize-${idx() + 1}`}
+                    accessibilityLabel="拖动调整通道高度"
+                    role="button"
                     style={{
-                      width: 34,
-                      height: 3,
-                      borderRadius: 2,
+                      position: "absolute",
+                      left: 0,
+                      width: gutterWidth(),
+                      top: resizeTop(idx()),
+                      height: 10,
+                      zIndex: 4,
+                      cursor: "row-resize",
+                      justifyContent: "center",
+                      alignItems: "center",
                       backgroundColor:
-                        draggingResize() === idx
-                          ? "#3b82f6"
-                          : hoveredResize() === idx
-                            ? "rgba(59,130,246,0.85)"
-                            : "rgba(127,127,127,0.5)",
-                      opacity: draggingResize() === idx || hoveredResize() === idx ? 1 : 0.78,
-                      transform:
-                        draggingResize() === idx
-                          ? "scale(1.55, 1.5)"
-                          : hoveredResize() === idx
-                            ? "scale(1.25)"
-                            : "none",
-                      transitionProperty: "all",
+                        draggingResize() === idx()
+                          ? "rgba(59,130,246,0.16)"
+                          : hoveredResize() === idx()
+                            ? "rgba(127,127,127,0.08)"
+                            : "transparent",
+                      transitionProperty: "colors",
                       transitionDuration: 140,
                       transitionTimingFunction: "ease-out",
                     }}
-                  />
-                </View>
+                    onMouseEnter={() => hoveredResize.set(idx())}
+                    onMouseLeave={() => {
+                      if (hoveredResize() === idx()) hoveredResize.set(null);
+                    }}
+                    onStartShouldSetResponder={() => true}
+                    onResponderGrant={(e) => {
+                      onResizeGrant(idx(), e);
+                      return true;
+                    }}
+                    onResponderMove={(e) => onResizeMove(e)}
+                    onResponderRelease={stopResize}
+                    onResponderTerminate={stopResize}
+                  >
+                    <View
+                      style={{
+                        width: 34,
+                        height: 3,
+                        borderRadius: 2,
+                        backgroundColor:
+                          draggingResize() === idx()
+                            ? "#3b82f6"
+                            : hoveredResize() === idx()
+                              ? "rgba(59,130,246,0.85)"
+                              : "rgba(127,127,127,0.5)",
+                        opacity: draggingResize() === idx() || hoveredResize() === idx() ? 1 : 0.78,
+                        transform:
+                          draggingResize() === idx()
+                            ? "scale(1.55, 1.5)"
+                            : hoveredResize() === idx()
+                              ? "scale(1.25)"
+                              : "none",
+                        transitionProperty: "all",
+                        transitionDuration: 140,
+                        transitionTimingFunction: "ease-out",
+                      }}
+                    />
+                  </View>
+                </If>
               );
             }}
           </Each>
         </View>
 
         <View testID="y-axis-labels" style={{ width: Y_AXIS, height: contentHeight(), flexDirection: "column" }}>
-          <Each of={laneEntries()} key={(entry) => `${entry.groupIndex}:${entry.channels.join(",")}`}>
+          <Each of={laneEntries()} key={(entry) => entry.channels.join(",")}>
             {(entry, laneIndex) => {
-              const idx = laneIndex();
+              const idx = () => laneIndex();
               return (
                 <View
                   style={{
-                    height: laneHeightsPx()[idx] ?? 0,
+                    height: laneHeightsPx()[idx()] ?? 0,
                     alignItems: "flex-end",
                     justifyContent: "space-between",
                     paddingRight: 4,
@@ -1065,18 +1139,18 @@ export function ScopeChart(props: ScopeChartProps) {
                   }}
                 >
                   <Text
-                    testID={`y-max-${idx + 1}`}
+                    testID={`y-max-${idx() + 1}`}
                     class="text-muted-foreground"
                     style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
                   >
-                    {laneRangeText(idx, "max")}
+                    {laneRangeText(idx(), "max")}
                   </Text>
                   <Text
-                    testID={`y-min-${idx + 1}`}
+                    testID={`y-min-${idx() + 1}`}
                     class="text-muted-foreground"
                     style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
                   >
-                    {laneRangeText(idx, "min")}
+                    {laneRangeText(idx(), "min")}
                   </Text>
                 </View>
               );
@@ -1097,7 +1171,15 @@ export function ScopeChart(props: ScopeChartProps) {
               const ls = lanes();
               const ranges = laneRanges();
               const laneHs = laneHeightsPx();
-              const [x0, x1] = currentRange();
+              const anim = laneAnim();
+              const animProgress = anim?.progress ?? 0;
+              const liveTops: number[] = [];
+              let liveTop = 0;
+              for (let i = 0; i < ls.length; i++) {
+                liveTops.push(liveTop);
+                liveTop += laneHs[i] ?? 0;
+              }
+              const [x0, x1] = displayRange() ?? currentRange();
               const ticks = timeAxis(x0, x1, width).ticks;
 
               cx.lineWidth = 1;
@@ -1117,13 +1199,14 @@ export function ScopeChart(props: ScopeChartProps) {
               cx.lineJoin = "round";
               cx.lineCap = "butt";
 
-              let top = 0;
               for (let lane = 0; lane < ls.length; lane++) {
                 const laneChannels = ls[lane];
                 const range = ranges[lane];
-                const laneHeight = laneHs[lane] ?? 0;
-                const laneTop = top;
-                top += laneHeight;
+                const newTop = liveTops[lane] ?? 0;
+                const newHeight = laneHs[lane] ?? 0;
+                const old = anim?.from[laneChannels.join(",")];
+                const laneTop = old ? old.top * (1 - animProgress) + newTop * animProgress : newTop;
+                const laneHeight = old ? old.height * (1 - animProgress) + newHeight * animProgress : newHeight;
                 cx.strokeStyle = t.grid;
                 cx.lineWidth = 1;
                 if (lane > 0) {
@@ -1197,7 +1280,7 @@ export function ScopeChart(props: ScopeChartProps) {
               const m = meta();
               if (!m) return;
               const meas = props.measurement();
-              const [x0, x1] = currentRange();
+              const [x0, x1] = displayRange() ?? currentRange();
               const span0 = x1 - x0;
               const font = `${t.fontSize}px ${t.fontFamily}`;
 
@@ -1399,7 +1482,7 @@ export function ScopeChart(props: ScopeChartProps) {
                 const right = Math.max(box.x0, box.x1);
                 const top = Math.min(box.y0, box.y1);
                 const bottom = Math.max(box.y0, box.y1);
-                const [x0, x1] = currentRange();
+                const [x0, x1] = displayRange() ?? currentRange();
                 const span = x1 - x0;
                 cx.fillStyle = "rgba(59,130,246,0.14)";
                 cx.fillRect(left, top, right - left, bottom - top);
@@ -1496,7 +1579,7 @@ export function ScopeChart(props: ScopeChartProps) {
           const m = meta();
           const plotLeft = gutterWidth() + Y_AXIS;
           if (!m || !(width > plotLeft)) return;
-          const [x0, x1] = currentRange();
+          const [x0, x1] = displayRange() ?? currentRange();
           const plotWidthAxis = width - plotLeft;
           const ticks = timeAxis(x0, x1, plotWidthAxis).ticks;
 

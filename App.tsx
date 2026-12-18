@@ -1,4 +1,4 @@
-import { computed, effect, mount, signal, Storage, Text, View } from "nsh";
+import { computed, createMotion, effect, LayoutAnimation, motions, mount, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Window } from "nsh/desktop";
@@ -49,6 +49,12 @@ const segmentButtonStyle = {
 const CHANNEL_IDS = CHANNELS.map((_, index) => index);
 const CHANNEL_NAMES_KEY = "channel-names";
 const AUTO_RANGE_KEY = "auto-range";
+const LANE_TRANSITION = {
+  duration: 220,
+  create: { type: "easeOut" as const, property: "opacity" as const, duration: 180 },
+  update: { type: "easeInEaseOut" as const, duration: 220 },
+  delete: { type: "easeIn" as const, property: "opacity" as const, duration: 140 },
+};
 
 const activeWeightSum = (gs: number[][], hs: number[], flags: boolean[]) => {
   let sum = 0;
@@ -75,6 +81,8 @@ function App() {
   const nameBeforeEdit = signal("");
   const autoRange = signal(false);
   const boxZoom = signal(false);
+  const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
+  const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
 
   effect(() => {
     ensureLoaded();
@@ -124,6 +132,7 @@ function App() {
   });
 
   const toggleChannel = (index: number) => {
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     visibleChannels.update((flags) => flags.map((on, i) => (i === index ? !on : on)));
     fitUnits.set(activeWeightSum(groups(), heights(), visibleChannels()));
   };
@@ -140,6 +149,7 @@ function App() {
     const nextHeights = heights().slice();
     nextHeights[target] = (nextHeights[target] ?? 1) + (nextHeights[other] ?? 1);
     nextHeights.splice(other, 1);
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     groups.set(next);
     heights.set(nextHeights);
     fitUnits.set(activeWeightSum(next, nextHeights, visibleChannels()));
@@ -156,6 +166,7 @@ function App() {
     const nextHeights = heights().slice();
     nextHeights[gi] = (totalWeight * (count - 1)) / count;
     nextHeights.splice(gi + 1, 0, totalWeight / count);
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     groups.set(next);
     heights.set(nextHeights);
     fitUnits.set(activeWeightSum(next, nextHeights, visibleChannels()));
@@ -175,6 +186,7 @@ function App() {
       }
     }
     if (!flatGroups.length) return;
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     groups.set(flatGroups);
     heights.set(flatHeights);
     fitUnits.set(activeWeightSum(flatGroups, flatHeights, visibleChannels()));
@@ -185,6 +197,7 @@ function App() {
     if (!flat.length) return;
     const totalWeight = heights().reduce((a, b) => a + (Number.isFinite(b) && b > 0 ? b : 1), 0);
     const nextHeights = [Math.max(1, totalWeight)];
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     groups.set([flat]);
     heights.set(nextHeights);
     fitUnits.set(activeWeightSum([flat], nextHeights, visibleChannels()));
@@ -204,9 +217,11 @@ function App() {
 
   const startRenameChannel = (index: number) => {
     const current = channelNames()[index] ?? CHANNELS[index].name;
+    renameMotion.reset();
     editingChannel.set(index);
     draftName.set(current);
     nameBeforeEdit.set(current);
+    void renameMotion.play({ ...motions.fadeInUp, duration: 180 });
   };
 
   const changeChannelName = (value: string) => {
@@ -241,8 +256,10 @@ function App() {
       cancelMerge();
       return;
     }
+    mergeMotion.reset();
     mergeMode.set(true);
     mergeSelection.set([]);
+    void mergeMotion.play({ ...motions.fadeInDown, duration: 180 });
   };
 
   const cancelMerge = () => {
@@ -251,6 +268,7 @@ function App() {
   };
 
   const toggleMergeChannel = (index: number) => {
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     const group = groups().find((members) => members.includes(index)) ?? [index];
     mergeSelection.update((selection) => {
       if (group.every((channel) => selection.includes(channel))) {
@@ -289,6 +307,7 @@ function App() {
         nextHeights.push(currentHeights[i] ?? 1);
       }
     }
+    LayoutAnimation.configureNext(LANE_TRANSITION);
     groups.set(nextGroups);
     heights.set(nextHeights);
     fitUnits.set(activeWeightSum(nextGroups, nextHeights, visibleChannels()));
@@ -633,6 +652,15 @@ function App() {
             </Text>
           </View>
           <If when={mergeMode()}>
+            <View
+              style={{
+                ...mergeMotion.style,
+                flexDirection: "row",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
             <Text testID="merge-hint" class="text-muted-foreground" style={{ fontSize: 11, marginLeft: 2 }}>
               点选要合并的通道
             </Text>
@@ -714,6 +742,7 @@ function App() {
                 {mergeGroupCount() >= 2 ? `合并所选 (${mergeSelection().length})` : "合并所选"}
               </Text>
             </View>
+            </View>
           </If>
         </View>
 
@@ -721,6 +750,7 @@ function App() {
           <View
             testID="channel-name-editor"
             style={{
+              ...renameMotion.style,
               flexDirection: "row",
               alignItems: "center",
               alignSelf: "flex-start",

@@ -3,6 +3,7 @@
   "id": "com.example.myapp",
   "version": "1.0.0",
   "build": 1,
+  "icon": "icon.svg",
   "dependencies": {
     "my-app-native": {
       "path": "ext/my-app-native"

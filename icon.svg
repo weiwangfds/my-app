@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="0.55" stop-color="#111E33"/>
+      <stop offset="1" stop-color="#0A1628"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.62">
+      <stop offset="0" stop-color="#3B82F6" stop-opacity="0.38"/>
+      <stop offset="0.55" stop-color="#22D3EE" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#0B1220" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trace" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="0.55" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#60A5FA"/>
+    </linearGradient>
+    <clipPath id="screen">
+      <rect x="96" y="96" width="832" height="832" rx="196"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#screen)">
+    <rect x="96" y="96" width="832" height="832" fill="url(#bg)"/>
+    <rect x="96" y="96" width="832" height="832" fill="url(#glow)"/>
+
+    <g stroke="#7DD3FC" stroke-opacity="0.13" stroke-width="4" stroke-linecap="round">
+      <path d="M 196 176 V 848 M 326 176 V 848 M 456 176 V 848 M 586 176 V 848 M 716 176 V 848 M 846 176 V 848"/>
+      <path d="M 160 236 H 864 M 160 344 H 864 M 160 452 H 864 M 160 560 H 864 M 160 668 H 864 M 160 776 H 864"/>
+    </g>
+    <path d="M 160 510 H 864" stroke="#93C5FD" stroke-opacity="0.24" stroke-width="4"/>
+
+    <path
+      d="M 164 654 C 228 638 272 676 328 652 C 382 630 408 602 454 622 C 502 642 522 692 570 672 C 616 652 650 618 700 638 C 750 658 776 690 824 666 C 842 656 854 646 864 638"
+      fill="none" stroke="#FBBF24" stroke-opacity="0.58" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path
+      d="M 164 566 C 214 548 248 590 290 568 C 330 548 344 504 372 514 C 400 524 400 426 424 396 C 448 366 454 706 482 706 C 510 706 508 466 538 466 C 568 466 568 562 606 560 C 644 558 660 514 694 522 C 728 530 736 414 766 392 C 796 370 796 652 824 650 C 850 648 844 584 864 572"
+      fill="none" stroke="#22D3EE" stroke-opacity="0.18" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+    <path
+      d="M 164 566 C 214 548 248 590 290 568 C 330 548 344 504 372 514 C 400 524 400 426 424 396 C 448 366 454 706 482 706 C 510 706 508 466 538 466 C 568 466 568 562 606 560 C 644 558 660 514 694 522 C 728 530 736 414 766 392 C 796 370 796 652 824 650 C 850 648 844 584 864 572"
+      fill="none" stroke="url(#trace)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <circle cx="766" cy="392" r="34" fill="#38BDF8" fill-opacity="0.18"/>
+    <circle cx="766" cy="392" r="15" fill="#E0F2FE"/>
+  </g>
+
+  <rect x="96" y="96" width="832" height="832" rx="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="6"/>
+  <rect x="106" y="106" width="812" height="812" rx="186" fill="none" stroke="#000000" stroke-opacity="0.28" stroke-width="2"/>
+</svg>
