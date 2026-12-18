@@ -21,20 +21,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             target: macos
             artifact: waveform-viewer-macos
-            nsh_components: macos-linker
             package_args: "--arch universal --sign -"
           - os: ubuntu-24.04
             target: linux
             artifact: waveform-viewer-linux
-            nsh_components: linux-linker
             package_args: ""
           - os: windows-2022
             target: windows
             artifact: waveform-viewer-windows
-            nsh_components: windows-linker
             package_args: ""
     runs-on: ${{ matrix.os }}
     steps:
@@ -48,7 +45,6 @@ jobs:
         uses: native-shell/setup-nsh@v1
         with:
           version: "0.10.1"
-          components: ${{ matrix.nsh_components }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
