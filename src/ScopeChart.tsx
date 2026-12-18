@@ -4,7 +4,10 @@ import { resolveTheme } from "nsh-o11y";
 import {
   CHANNELS,
   clampView,
+  computeChannelStats,
   emptyMeasureState,
+  formatFrequencyHz,
+  formatTimeValue,
   meta,
   prefetchView,
   sampleChannel,
@@ -45,6 +48,9 @@ import type { HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
 
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
+const formatStatVoltage = (value: number | undefined) =>
+  Number.isFinite(value) ? (value as number).toFixed(3) : "—";
+
 export interface ScopeChartProps {
   groups: Signal<number[][]>;
   heights: Signal<number[]>;
@@ -55,6 +61,7 @@ export interface ScopeChartProps {
   measurement: Signal<MeasureState>;
   autoRange: Accessor<boolean>;
   boxZoom: Signal<boolean>;
+  showStats: Accessor<boolean>;
 }
 
 type PlotGesture = "pan" | "box" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -478,6 +485,59 @@ export function ScopeChart(props: ScopeChartProps) {
     return Number.isFinite(value) ? value.toFixed(3) : "–";
   };
 
+  const statsRequest = computed(() => {
+    if (!props.showStats()) return null;
+    const m = meta();
+    if (!m) return null;
+    const [x0, x1] = currentRange();
+    const channels = CHANNELS.map((_, index) => index).filter((index) => props.visibleChannels()[index]);
+    return { range: [x0, x1] as [number, number], channels, key: `${x0}|${x1}|${channels.join(",")}` };
+  });
+  const statsData = signal<{
+    key: string;
+    range: [number, number];
+    channels: number[];
+    values: number[][];
+  } | null>(null);
+  let statsTimer: number | undefined;
+  let statsSeq = 0;
+  effect(() => {
+    const request = statsRequest();
+    clearTimeout(statsTimer);
+    if (!request) return;
+    const seq = ++statsSeq;
+    statsTimer = setTimeout(() => {
+      void computeChannelStats(request.channels, request.range[0], request.range[1]).then((values) => {
+        if (seq !== statsSeq) return;
+        statsData.set({
+          key: request.key,
+          range: request.range,
+          channels: request.channels,
+          values,
+        });
+      });
+    }, 220);
+  });
+  effect(() => () => clearTimeout(statsTimer));
+
+  const statsView = computed(() => {
+    const request = statsRequest();
+    if (!request) return null;
+    const data = statsData();
+    const ready = data !== null && data.key === request.key;
+    const span = request.range[1] - request.range[0];
+    return {
+      loading: !ready,
+      rangeLabel: `${formatTimeValue(request.range[0], span)} – ${formatTimeValue(request.range[1], span)}`,
+      rows: ready
+        ? data.channels.map((channel, index) => ({
+            channel,
+            values: data.values[index] ?? [],
+          }))
+        : [],
+    };
+  });
+
   const hoverInfo = computed<HoverInfo | null>(() => {
     const [x0, x1] = currentRange();
     return buildHoverInfo({
@@ -680,6 +740,7 @@ export function ScopeChart(props: ScopeChartProps) {
       style={{
         flex: 1,
         flexDirection: "column",
+        position: "relative",
         borderRadius: 12,
         borderWidth: 1,
         borderColor: "rgba(127,127,127,0.14)",
@@ -1017,6 +1078,95 @@ export function ScopeChart(props: ScopeChartProps) {
           });
         }}
       />
+
+      <If when={props.showStats()}>
+        <View
+          testID="auto-measure-panel"
+          class="bg-card border border-border shadow-lg"
+          style={{
+            position: "absolute",
+            right: 10,
+            top: 10,
+            width: 318,
+            maxHeight: 420,
+            flexDirection: "column",
+            gap: 6,
+            paddingLeft: 10,
+            paddingRight: 10,
+            paddingTop: 9,
+            paddingBottom: 9,
+            borderRadius: 10,
+            overflow: "hidden",
+            zIndex: 10,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700" }}>
+              自动测量
+            </Text>
+            <Text testID="auto-measure-range" class="text-muted-foreground" style={{ fontSize: 10 }}>
+              {statsView()?.rangeLabel ?? ""}
+            </Text>
+          </View>
+          {statsView() === null || statsView()?.loading ? (
+            <Text testID="auto-measure-loading" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              正在计算当前视图统计…
+            </Text>
+          ) : (
+            <Scroll style={{ maxHeight: 330 }}>
+              <View style={{ flexDirection: "column", gap: 6 }}>
+                <Each of={statsView()?.rows ?? []} key={(row) => row.channel}>
+                  {(row) => {
+                    const r = row();
+                    const values = r.values;
+                    const name = props.channelNames()[r.channel] ?? CHANNELS[r.channel].name;
+                    return (
+                      <View
+                        testID={`auto-measure-${r.channel}`}
+                        style={{
+                          flexDirection: "column",
+                          gap: 1,
+                          paddingBottom: 5,
+                          borderBottomWidth: 1,
+                          borderBottomColor: "rgba(127,127,127,0.14)",
+                        }}
+                      >
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <View
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: 4,
+                              backgroundColor: CHANNELS[r.channel].color,
+                            }}
+                          />
+                          <Text style={{ fontSize: 11, fontWeight: "700", color: CHANNELS[r.channel].color }}>
+                            {CHANNELS[r.channel].label}
+                          </Text>
+                          <Text class="text-muted-foreground" style={{ fontSize: 10 }}>
+                            {name}
+                          </Text>
+                        </View>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                          {`Vpp ${formatStatVoltage(values[2])} · Vmax ${formatStatVoltage(values[1])} · Vmin ${formatStatVoltage(values[0])}`}
+                        </Text>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                          {`Mean ${formatStatVoltage(values[3])} · RMS ${formatStatVoltage(values[4])}`}
+                        </Text>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                          {`Freq ${formatFrequencyHz(values[5] ?? NaN)} · Duty ${
+                            Number.isFinite(values[6]) ? `${(values[6] as number).toFixed(1)}%` : "—"
+                          }`}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+          )}
+        </View>
+      </If>
     </View>
   );
 }

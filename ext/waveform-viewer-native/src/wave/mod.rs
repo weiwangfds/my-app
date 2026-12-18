@@ -376,6 +376,197 @@ impl WaveFile {
         }
         Ok((lo, hi))
     }
+
+    fn channel_values(
+        &mut self,
+        ci: usize,
+        channel: usize,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<f32>, String> {
+        let chunk = *self
+            .chunks
+            .get(ci)
+            .ok_or_else(|| "数据块索引越界".to_owned())?;
+        let rows = chunk.rows as usize;
+        let start = start.min(rows);
+        let end = end.min(rows);
+        if end <= start || channel >= CHANNELS {
+            return Ok(Vec::new());
+        }
+        if self.value_cache.find(&ci).is_some() {
+            let values = self.value_cache.find(&ci).unwrap();
+            let offset = channel * rows;
+            return Ok(values
+                .get(offset + start..offset + end)
+                .map(|slice| slice.to_vec())
+                .unwrap_or_default());
+        }
+        let count = end - start;
+        let offset = chunk.offset
+            + chunk.rows as u64 * 8
+            + (channel as u64 * chunk.rows as u64 + start as u64) * 4;
+        let mut buf = vec![0u8; count * 4];
+        let file = self.opened_file()?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        Ok(buf
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect())
+    }
+
+    fn stats_sync(
+        &mut self,
+        channels: &[f64],
+        x0: f64,
+        x1: f64,
+    ) -> Result<Vec<f64>, String> {
+        let n = self.header.rows as usize;
+        let chunk_rows = self.header.chunk_rows as usize;
+        if n == 0 || chunk_rows == 0 {
+            return Ok(vec![f64::NAN; channels.len() * 7]);
+        }
+        let mut start = if x0.is_finite() {
+            self.bound_index(x0, false).unwrap_or(0)
+        } else {
+            0
+        };
+        let mut end = if x1.is_finite() {
+            self.bound_index(x1, true).unwrap_or(n)
+        } else {
+            n
+        };
+        start = start.min(n);
+        end = end.min(n);
+        if end <= start {
+            start = 0;
+            end = n;
+        }
+        let mut out = Vec::with_capacity(channels.len() * 7);
+        for &channel_f in channels {
+            if !channel_f.is_finite() || channel_f < 0.0 || channel_f as usize >= CHANNELS {
+                out.extend_from_slice(&[f64::NAN; 7]);
+                continue;
+            }
+            let channel = channel_f as usize;
+            let first_chunk = start / chunk_rows;
+            let last_chunk = (end - 1) / chunk_rows;
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            let mut sum = 0.0f64;
+            let mut sumsq = 0.0f64;
+            let mut finite_count = 0u64;
+            for ci in first_chunk..=last_chunk {
+                let chunk = *self
+                    .chunks
+                    .get(ci)
+                    .ok_or_else(|| "数据块索引越界".to_owned())?;
+                let chunk_start = ci * chunk_rows;
+                let local_start = start.max(chunk_start) - chunk_start;
+                let local_end = end.min(chunk_start + chunk.rows as usize) - chunk_start;
+                for value in self.channel_values(ci, channel, local_start, local_end)? {
+                    if !value.is_finite() {
+                        continue;
+                    }
+                    let v = f64::from(value);
+                    if v < lo {
+                        lo = v;
+                    }
+                    if v > hi {
+                        hi = v;
+                    }
+                    sum += v;
+                    sumsq += v * v;
+                    finite_count += 1;
+                }
+            }
+            if finite_count == 0 {
+                out.extend_from_slice(&[f64::NAN; 7]);
+                continue;
+            }
+            let mean = sum / finite_count as f64;
+            let rms = (sumsq / finite_count as f64).sqrt();
+            let threshold = (lo + hi) / 2.0;
+            let spread = hi - lo;
+            let mut above = 0u64;
+            let mut previous_valid = false;
+            let mut previous_time = 0.0f64;
+            let mut previous_value = 0.0f64;
+            let mut crossings: Vec<f64> = Vec::new();
+            for ci in first_chunk..=last_chunk {
+                let chunk = *self
+                    .chunks
+                    .get(ci)
+                    .ok_or_else(|| "数据块索引越界".to_owned())?;
+                let chunk_start = ci * chunk_rows;
+                let local_start = start.max(chunk_start) - chunk_start;
+                let local_end = end.min(chunk_start + chunk.rows as usize) - chunk_start;
+                if local_end <= local_start {
+                    continue;
+                }
+                let values = self.channel_values(ci, channel, local_start, local_end)?;
+                self.ensure_time_chunk(ci)?;
+                let Some(times) = self.time_cache.find(&ci) else {
+                    continue;
+                };
+                for (offset, value) in values.iter().enumerate() {
+                    let time = times
+                        .get(local_start + offset)
+                        .copied()
+                        .unwrap_or(f64::NAN);
+                    if !value.is_finite() || !time.is_finite() {
+                        previous_valid = false;
+                        continue;
+                    }
+                    let v = f64::from(*value);
+                    if v > threshold {
+                        above += 1;
+                    }
+                    if previous_valid && previous_value <= threshold && v > threshold {
+                        let delta = v - previous_value;
+                        let frac = if delta.abs() > 1e-12 {
+                            ((threshold - previous_value) / delta).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        crossings.push(previous_time + (time - previous_time) * frac);
+                    }
+                    previous_valid = true;
+                    previous_time = time;
+                    previous_value = v;
+                }
+            }
+            let mut period = f64::NAN;
+            if crossings.len() >= 2 {
+                let mut total = 0.0f64;
+                let mut count = 0u64;
+                for pair in crossings.windows(2) {
+                    let dt = pair[1] - pair[0];
+                    if dt > 0.0 {
+                        total += dt;
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    period = total / count as f64;
+                }
+            }
+            let frequency = if period.is_finite() && period > 0.0 {
+                1_000_000.0 / period
+            } else {
+                f64::NAN
+            };
+            let duty = if spread > 1e-12 {
+                above as f64 / finite_count as f64 * 100.0
+            } else {
+                f64::NAN
+            };
+            out.extend_from_slice(&[lo, hi, spread, mean, rms, frequency, duty]);
+        }
+        Ok(out)
+    }
 }
 
 #[class]
@@ -505,6 +696,40 @@ impl WaveFile {
         (0..CHANNELS)
             .map(|channel| self.value_at(channel, index).unwrap_or(f64::NAN))
             .collect()
+    }
+
+    /// Automatic statistics per channel over `[x0, x1]`: min, max, Vpp, mean, RMS, frequency (Hz), duty (%).
+    pub async fn stats(
+        this: Instance<Self>,
+        channels: Vec<f64>,
+        x0: f64,
+        x1: f64,
+    ) -> Result<Vec<f64>, String> {
+        let path = this.with(|wave| {
+            if wave.ready() {
+                Some(wave.path.clone())
+            } else {
+                None
+            }
+        });
+        let Some(path) = path else {
+            return Ok(Vec::new());
+        };
+        blocking(move || -> Result<Vec<f64>, String> {
+            let opened = open_wave(&path)?;
+            let mut wave = WaveFile {
+                path,
+                file: Some(opened.file),
+                header: opened.header,
+                chunks: opened.chunks,
+                time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: LruCache::new(VALUE_CHUNK_CACHE),
+                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+            };
+            wave.stats_sync(&channels, x0, x1)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     /// Raw value at sample index `i` for channel `s`.

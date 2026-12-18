@@ -49,6 +49,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const nameBeforeEdit = signal("");
   const autoRange = signal(false);
   const boxZoom = signal(false);
+  const statsOpen = signal(false);
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
 
@@ -381,6 +382,39 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 class="text-foreground"
               >
                 框选
+              </Text>
+            </View>
+            <View
+              role="button"
+              testID="stats-toggle"
+              accessibilityLabel={statsOpen() ? "隐藏自动测量" : "显示自动测量"}
+              accessibilityState={{ selected: statsOpen() }}
+              onPress={() => statsOpen.set(!statsOpen())}
+              style={{
+                ...buttonStyle,
+                minWidth: 52,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                borderWidth: 1,
+                borderColor: statsOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: statsOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+              }}
+              hoverStyle={{
+                backgroundColor: statsOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: "600",
+                  color: statsOpen() ? "#ffffff" : undefined,
+                }}
+                class="text-foreground"
+              >
+                测量
               </Text>
             </View>
             <View
@@ -788,6 +822,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             measurement={measurement}
             autoRange={autoRange}
             boxZoom={boxZoom}
+            showStats={statsOpen}
           />
         </If>
       </View>

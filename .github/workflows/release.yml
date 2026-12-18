@@ -1,0 +1,135 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: macos
+            artifact: waveform-viewer-macos
+            nsh_components: macos-linker
+            package_args: "--arch universal --sign -"
+          - os: ubuntu-24.04
+            target: linux
+            artifact: waveform-viewer-linux
+            nsh_components: linux-linker
+            package_args: ""
+          - os: windows-2022
+            target: windows
+            artifact: waveform-viewer-windows
+            nsh_components: windows-linker
+            package_args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.10.1"
+          components: ${{ matrix.nsh_components }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang pkg-config libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev
+
+      - name: Add macOS Rust targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Package application
+        shell: bash
+        run: |
+          nsh package \
+            --target ${{ matrix.target }} \
+            --app-version "${{ steps.version.outputs.version }}" \
+            --build "${{ github.run_number }}" \
+            ${{ matrix.package_args }} \
+            --out dist
+
+      - name: Archive macOS app as fallback
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if ! compgen -G "dist/*.tar.gz" > /dev/null; then
+            archive="dist/waveform-viewer-${{ steps.version.outputs.version }}-macos-universal.tar.gz"
+            tar -czf "$archive" -C dist waveform-viewer.app
+          fi
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Resolve release tag
+        id: version
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: List release files
+        run: find release -maxdepth 1 -type f -printf '%f\n' | sort
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Waveform Viewer ${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          files: release/*

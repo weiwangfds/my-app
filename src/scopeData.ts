@@ -164,6 +164,17 @@ export const store = {
   },
 };
 
+export async function computeChannelStats(channels: number[], x0: number, x1: number): Promise<number[][]> {
+  const wave = activeWave;
+  if (!wave || !channels.length) return [];
+  try {
+    const flat = await wave.stats(channels, x0, x1);
+    return channels.map((_, index) => flat.slice(index * 7, index * 7 + 7));
+  } catch {
+    return channels.map(() => [NaN, NaN, NaN, NaN, NaN, NaN, NaN]);
+  }
+}
+
 export function minViewSpan(fullSpan: number): number {
   return Math.max(fullSpan / 20000, 0.0005);
 }
@@ -209,12 +220,17 @@ export function formatTimeValue(us: number, spanUs: number): string {
   return `${(us * unit.perUs).toFixed(2)} ${unit.name}`;
 }
 
-export function formatFrequency(dtUs: number): string {
-  if (!(dtUs > 0)) return "—";
-  const hz = 1e6 / dtUs;
+export function formatFrequencyHz(hz: number): string {
+  if (!Number.isFinite(hz) || !(hz > 0)) return "—";
+  if (hz >= 1e9) return `${(hz / 1e9).toFixed(3)} GHz`;
   if (hz >= 1e6) return `${(hz / 1e6).toFixed(3)} MHz`;
   if (hz >= 1e3) return `${(hz / 1e3).toFixed(3)} kHz`;
   return `${hz.toFixed(3)} Hz`;
+}
+
+export function formatFrequency(dtUs: number): string {
+  if (!(dtUs > 0)) return "—";
+  return formatFrequencyHz(1e6 / dtUs);
 }
 
 export function timeAxis(x0: number, x1: number, width: number): TimeAxis {

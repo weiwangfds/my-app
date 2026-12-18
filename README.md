@@ -1,75 +1,63 @@
-# waveform-viewer
+# Waveform Viewer
 
-A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
-in `ext/`: `ext/waveform-viewer-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
-path, whose `#[native_module("waveform-viewer-native")]` exports a component (`Badge`), a module (`Format`) and a class
-(`Counter`) that `App.tsx` imports from `waveform-viewer-native`.
+[![Build and Release](https://github.com/weiwangfds/my-app/actions/workflows/release.yml/badge.svg)](https://github.com/weiwangfds/my-app/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Offline oscilloscope waveform viewer built with [NSH](https://nsh.dev) (TSX + Rust). It reads multi-channel CSV captures, converts them to a disk-backed `.wfm` format with an M4 min/max pyramid, and provides a responsive native desktop UI on macOS, Windows and Linux.
+
+## Features
+
+- Upload CSV waveform captures asynchronously with per-file build progress, retry and failure recovery
+- Native file picker or built-in file picker fallback
+- Multi-channel stacked lanes or merged overlay, up to 7 channels
+- Drag channels to reorder, resize lanes, rename channels, hide or merge channels
+- Wheel/pinch zoom, drag pan, box zoom, reset view and per-channel auto-range
+- High-performance M4 pyramid rendering with cached tiles and adaptive preview rendering during zoom/pan
+- Measurement cursor lines (X time / Y voltage) with Δt, ΔV and frequency readouts
+- Automatic visible-range measurements: Vpp, Vmax, Vmin, Mean, RMS, Frequency and Duty
+- Library management: rename, delete, upload time, tags and remarks persisted locally
+- Light/dark/system appearance and persistent channel/display settings
+
+## Download
+
+Get the latest packaged builds from [GitHub Releases](https://github.com/weiwangfds/my-app/releases):
+
+- macOS: universal `.tar.gz` (Apple silicon + Intel)
+- Windows: `.zip` (and `-setup.exe` installer when built with Inno Setup)
+- Linux: `.tar.gz`
+
+## Development
+
+Requirements: [NSH](https://nsh.dev/docs/installation) and the Rust toolchain (the app includes a Rust crate in `ext/waveform-viewer-native`). Platform packaging also needs the host tools documented by NSH.
+
+```sh
+nsh run          # run on this desktop with hot reload
+nsh check        # type check TSX and Rust crates
+nsh test         # app tests and Rust tests
+nsh package --target macos    # or linux / windows
+```
+
+See the [NSH installation and packaging docs](https://nsh.dev/docs/installation) for the Linux GTK/WebKit development packages and Windows build tools.
+
+### Project layout
 
 ```text
-App.tsx              the entry
-src/                 the app's TSX modules
-ext/                 the app's Rust: one nshm crate per directory
-└── waveform-viewer-native/
-    ├── Cargo.toml
-    └── src/lib.rs
-nsh.json             "dependencies": { "waveform-viewer-native": { "path": "ext/waveform-viewer-native" } }
+App.tsx                         app entry
+src/                            TSX modules
+ext/waveform-viewer-native/     Rust native module (CSV ingestion, .wfm reader, pyramid queries)
+nsh.json                        app metadata and dependencies
+.github/workflows/release.yml   cross-platform build and GitHub Release workflow
 ```
 
-Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
+## Releases
+
+Pushing a tag like `v1.0.0` (or running the **Build and Release** workflow manually) builds packaging artifacts on macOS, Linux and Windows and publishes them to a GitHub Release.
 
 ```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux, windows or gpui
-nsh check                    # type checks App.tsx against the declarations generated from it
-nsh test                     # App.test.tsx, headless (cargo test in ext/<crate> for the Rust); --target to run it on a platform
-nsh package --target web     # or ios, android, macos, linux, windows
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
-`nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
-TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
-`.nsh/types/waveform-viewer-native.d.ts`, doc comments included.
+## License
 
-A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
-returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
-services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
-Register more in `ext/waveform-viewer-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
-`registry.class::<…>()`.
-
-The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
-`nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
-
-## A title bar of your own
-
-The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `TitleBar` row at the top: it moves the window
-and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
-steps aside on the pane at the window's edge.
-
-```tsx
-import { mount, Text, View } from "nsh";
-import { TitleBar } from "nsh/base";
-import { Window } from "nsh/desktop";
-
-mount(() => (
-  <Window id="main" titleBar={{ style: "hidden" }}>
-    <View class="flex-1">
-      <TitleBar class="h-11 border-b border-border">
-        <Text class="px-3 font-semibold">waveform-viewer</Text>
-      </TitleBar>
-    </View>
-  </Window>
-));
-```
-
-Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
-
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-We recommend building with [huacnlee/cargo](https://github.com/huacnlee/cargo), the Cargo NSH is developed with: a
-drop-in fork that builds each dependency once for all your projects and Git worktrees and keeps its build directory
-under a size limit on its own, with nothing to configure. It builds under `~/.cargo/targets/` and still puts the
-binaries in `target/`; it replaces `~/.cargo/bin/cargo`, and its README says how to put rustup's back.
-
-```sh
-curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh     # Windows: irm https://huacnlee.github.io/cargo/install.ps1 | iex
-```
+[MIT](LICENSE)
