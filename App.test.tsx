@@ -225,9 +225,13 @@ test("merged lanes use the combined max/min of their channels as total voltage",
   expect(count("-0.150")).toBe(1);
   expect(count("0.655")).toBe(0);
   expect(count("-0.132")).toBe(0);
-  // The five remaining separate lanes keep the unified global range.
-  expect(count("0.958")).toBe(5);
-  expect(count("-0.626")).toBe(5);
+  // Separate lanes use each channel's own full range.
+  expect(count("0.637")).toBe(1);
+  expect(count("-0.626")).toBe(1);
+  expect(count("0.958")).toBe(1);
+  expect(count("-0.152")).toBe(1);
+  expect(count("0.734")).toBe(1);
+  expect(count("-0.133")).toBe(1);
 });
 
 test("legend right-click merges arbitrary channels and splits them again", async () => {
@@ -309,43 +313,70 @@ test("many channels keep a readable height and scroll in a short window", async 
   expect((lastAfter?.y ?? 0) < (lastBefore?.y ?? 0)).toBe(true);
 });
 
-test("channel voltage axes share the global range and stay fixed while zooming", async () => {
+test("each channel axis uses its own range and stays fixed while zooming", async () => {
   const app = await openScope();
   const count = (text: string) => app.texts().filter((t) => t === text).length;
-  expect(count("0.958")).toBe(7);
-  expect(count("-0.626")).toBe(7);
+  expect(count("0.637")).toBe(1); // CH0
+  expect(count("-0.626")).toBe(1);
+  expect(count("0.958")).toBe(1); // CH1
+  expect(count("-0.152")).toBe(1);
+  expect(count("0.929")).toBe(1); // CH2
+  expect(count("-0.150")).toBe(1);
 
   await app.wheel("id:scope-plot", { y: -60 });
   expect(viewRange(app)).not.toBe("视图 0.00 µs – 10.00 µs");
-  expect(count("0.958")).toBe(7);
-  expect(count("-0.626")).toBe(7);
+  expect(count("0.637")).toBe(1);
+  expect(count("-0.626")).toBe(1);
+  expect(count("0.958")).toBe(1);
+  expect(count("-0.152")).toBe(1);
+  expect(count("0.929")).toBe(1);
+  expect(count("-0.150")).toBe(1);
 
   await app.press("id:mode-merged");
   expect(count("0.958")).toBe(1);
   expect(count("-0.626")).toBe(1);
+  expect(count("0.637")).toBe(0);
+  expect(count("0.929")).toBe(0);
 });
 
 test("AUTO setting enables per-channel auto voltage ranges and persists", async () => {
   const app = await openScope();
   const count = (target: App, text: string) => target.texts().filter((t) => t === text).length;
-  expect(count(app, "0.958")).toBe(7);
-  expect(count(app, "0.637")).toBe(0);
-
-  await app.press("id:auto-range");
   expect(count(app, "0.637")).toBe(1); // CH0 own max
   expect(count(app, "-0.626")).toBe(1); // CH0 own min
   expect(count(app, "0.958")).toBe(1); // CH1 own max
   expect(count(app, "-0.152")).toBe(1); // CH1 own min
+
+  for (let i = 0; i < 8; i++) await app.wheel("id:scope-plot", { y: -60 });
+  expect(count(app, "0.637")).toBe(1);
+  const before = app.texts().filter((t) => /^-?\d+\.\d{3}$/.test(t));
+  await app.press("id:auto-range");
+  expect(app.texts().filter((t) => /^-?\d+\.\d{3}$/.test(t))).not.toEqual(before);
   await app.waitUntil(() => app.storage()["auto-range"] === "1");
 
   const reopened = await openScope(app.storage());
-  await reopened.waitUntil(() => count(reopened, "0.637") === 1);
+  await reopened.waitUntil(() => reopened.accessibility("id:auto-range")?.selected === true);
+  expect(count(reopened, "0.637")).toBe(1);
   expect(count(reopened, "0.958")).toBe(1);
 
   await reopened.press("id:auto-range");
-  expect(count(reopened, "0.958")).toBe(7);
-  expect(count(reopened, "0.637")).toBe(0);
+  expect(reopened.accessibility("id:auto-range")?.selected).toBe(false);
   await reopened.waitUntil(() => reopened.storage()["auto-range"] === "0");
+});
+
+test("box selection zooms into the selected time region", async () => {
+  const app = await openScope();
+  await app.press("id:box-zoom");
+  expect(app.accessibility("id:box-zoom")?.selected).toBe(true);
+
+  await app.drag("id:scope-plot", { x: 120, y: 0 });
+  const zoomed = viewRange(app);
+  expect(zoomed).not.toBe("视图 0.00 µs – 10.00 µs");
+  expect(zoomed.startsWith("视图 5.00 µs – ")).toBe(true);
+  expect(app.accessibility("id:box-zoom")?.selected).toBe(false);
+
+  await app.drag("id:scope-plot", { x: 120, y: 0 });
+  expect(viewRange(app)).not.toBe(zoomed);
 });
 
 test("mouse wheel zooms, dragging pans, and reset returns to the full view", async () => {
@@ -509,8 +540,8 @@ test("hovering shows only the channel under the pointer with interpolated voltag
   expect(height).toBeGreaterThan(0);
   const readout = readouts(app)[0];
   const value = Number(readout);
-  const min = -0.626408;
-  const max = 0.95799;
+  const min = -0.6264;
+  const max = 0.6369;
   const rawSpan = max - min;
   const y0 = min - rawSpan * 0.08;
   const y1 = max + rawSpan * 0.08;

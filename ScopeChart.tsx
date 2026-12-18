@@ -15,11 +15,12 @@ import {
   type MeasureState,
 } from "./scopeData";
 
-const GUTTER = 112;
+const GUTTER = 132;
 const Y_AXIS = 52;
 const AXIS_HEIGHT = 28;
 const HIT_PIXELS = 10;
 const MIN_LANE_HEIGHT = 48;
+const MIN_CHANNEL_ROW_HEIGHT = 26;
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
 export interface ScopeChartProps {
@@ -31,9 +32,10 @@ export interface ScopeChartProps {
   view: Signal<[number, number] | null>;
   measurement: Signal<MeasureState>;
   autoRange: Accessor<boolean>;
+  boxZoom: Signal<boolean>;
 }
 
-type PlotGesture = "pan" | "xLine" | "yLine" | "xArrow" | "yArrow";
+type PlotGesture = "pan" | "box" | "xLine" | "yLine" | "xArrow" | "yArrow";
 type PlotHit = { kind: "xLine" | "yLine"; lineId: number } | { kind: "xArrow" | "yArrow" };
 
 interface LaneEntry {
@@ -59,10 +61,12 @@ interface HoverInfo {
 export function ScopeChart(props: ScopeChartProps) {
   const theme = computed(() => resolveTheme(undefined, "system-ui", 11));
   const cursorFrac = signal<{ fx: number; fy: number } | null>(null);
+  const boxSelection = signal<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   let plotWidth = 0;
   let plotHeight = 0;
   let drag:
     | { kind: "pan"; startX: number; range: [number, number] }
+    | { kind: "box"; startX: number; startY: number }
     | { kind: "xLine" | "yLine"; lineId: number; startX: number; range: [number, number] }
     | { kind: "xArrow" | "yArrow"; startX: number; range: [number, number] }
     | null = null;
@@ -90,10 +94,10 @@ export function ScopeChart(props: ScopeChartProps) {
     let widest = 0;
     for (const name of props.channelNames()) {
       let width = 0;
-      for (const ch of name ?? "") width += ch.charCodeAt(0) > 0x2e80 ? 9 : 5.5;
+      for (const ch of name ?? "") width += ch.charCodeAt(0) > 0x2e80 ? 10 : 6;
       if (width > widest) widest = width;
     }
-    return Math.min(340, Math.max(GUTTER, Math.ceil(84 + widest)));
+    return Math.min(320, Math.max(GUTTER, Math.ceil(26 + widest)));
   });
 
   const laneEntries = computed<LaneEntry[]>(() => {
@@ -120,11 +124,11 @@ export function ScopeChart(props: ScopeChartProps) {
     const fit = props.fitUnits();
     if (!(vh > 0) || !(fit > 0)) return 0;
     let unit = vh / fit;
-    let minWeight = Infinity;
-    for (const weight of laneWeights()) {
-      if (weight > 0 && weight < minWeight) minWeight = weight;
+    for (const entry of laneEntries()) {
+      if (!(entry.weight > 0)) continue;
+      const minHeight = Math.max(MIN_LANE_HEIGHT, entry.channels.length * MIN_CHANNEL_ROW_HEIGHT);
+      unit = Math.max(unit, minHeight / entry.weight);
     }
-    if (Number.isFinite(minWeight)) unit = Math.max(unit, MIN_LANE_HEIGHT / minWeight);
     return unit;
   });
 
@@ -179,9 +183,9 @@ export function ScopeChart(props: ScopeChartProps) {
     return { min, max, y0: min - rawSpan * 0.08, y1: max + rawSpan * 0.08 };
   };
 
-  // Default: separate lanes share the dataset's global min/max, kept fixed
-  // across views; a merged lane uses the combined max/min of its own channels
-  // as its total voltage range. AUTO: each lane fits the visible time window.
+  // Default: each separate channel uses its own full min/max, kept fixed
+  // across views; a merged lane uses the combined max/min of its channels.
+  // AUTO: each lane fits the visible time window.
   const laneRanges = computed<PlotRange[]>(() => {
     const m = meta();
     const ls = lanes();
@@ -235,7 +239,9 @@ export function ScopeChart(props: ScopeChartProps) {
     const globalRange = makeRange(globalMin, globalMax);
     for (const channels of ls) {
       if (channels.length <= 1) {
-        out.push({ ...globalRange });
+        const r = m.ranges[channels[0]];
+        if (r && Number.isFinite(r.min) && Number.isFinite(r.max)) out.push(makeRange(r.min, r.max));
+        else out.push({ ...globalRange });
         continue;
       }
       let min = Infinity;
@@ -284,6 +290,11 @@ export function ScopeChart(props: ScopeChartProps) {
 
   const updateCursor = (x: number, y: number) => {
     if (!(plotWidth > 0) || !(plotHeight > 0)) return;
+    if (props.boxZoom()) {
+      cursorFrac.set(null);
+      hoverHit.set(null);
+      return;
+    }
     cursorFrac.set({
       fx: Math.min(1, Math.max(0, x / plotWidth)),
       fy: Math.min(1, Math.max(0, y / plotHeight)),
@@ -482,6 +493,17 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   const onGrant = (e: GestureResponderEvent) => {
+    if (props.boxZoom() || e.modifiers.shift) {
+      if (!(plotWidth > 0) || !(plotHeight > 0)) return false;
+      const x = Math.min(plotWidth, Math.max(0, e.locationX));
+      const y = Math.min(plotHeight, Math.max(0, e.locationY));
+      drag = { kind: "box", startX: x, startY: y };
+      plotGesture.set("box");
+      boxSelection.set({ x0: x, y0: y, x1: x, y1: y });
+      cursorFrac.set(null);
+      hoverHit.set(null);
+      return true;
+    }
     const hit = hitTestAt(e.locationX, e.locationY);
     if (hit) {
       drag = { ...hit, startX: e.locationX, range: currentRange() };
@@ -498,6 +520,12 @@ export function ScopeChart(props: ScopeChartProps) {
   const onMove = (e: GestureResponderEvent) => {
     const d = drag;
     if (!d || !(plotWidth > 0)) return;
+    if (d.kind === "box") {
+      const x = Math.min(plotWidth, Math.max(0, e.locationX));
+      const y = Math.min(plotHeight, Math.max(0, e.locationY));
+      boxSelection.set({ x0: d.startX, y0: d.startY, x1: x, y1: y });
+      return;
+    }
     if (d.kind === "pan") {
       const dx = e.locationX - d.startX;
       if (Math.abs(dx) > 3) {
@@ -532,6 +560,24 @@ export function ScopeChart(props: ScopeChartProps) {
     const lines = meas.lines.slice();
     lines[index] = updated;
     props.measurement.set({ ...meas, lines });
+  };
+
+  const finishDrag = (applyBox: boolean) => {
+    const d = drag;
+    drag = null;
+    plotGesture.set(null);
+    if (d?.kind !== "box") return;
+    const box = boxSelection();
+    boxSelection.set(null);
+    if (!applyBox || !box || !(plotWidth > 0)) return;
+    const left = Math.min(box.x0, box.x1);
+    const right = Math.max(box.x0, box.x1);
+    if (right - left < 6) return;
+    const [x0, x1] = currentRange();
+    const span = x1 - x0;
+    if (!(span > 0)) return;
+    setViewRange(x0 + (left / plotWidth) * span, x0 + (right / plotWidth) * span);
+    props.boxZoom.set(false);
   };
 
   const readout = (channel: number) => {
@@ -727,13 +773,17 @@ export function ScopeChart(props: ScopeChartProps) {
     const hs = props.heights();
     const fromGroup = entries[laneIndex].groupIndex;
     const startWeight = hs[fromGroup];
+    const minHeight = Math.max(
+      MIN_LANE_HEIGHT,
+      entries[laneIndex].channels.length * MIN_CHANNEL_ROW_HEIGHT,
+    );
     resizeDrag = {
       laneIndex,
       fromGroup,
       startY: e.pageY,
       startWeight: Number.isFinite(startWeight) && startWeight > 0 ? startWeight : 1,
       unit,
-      minWeight: MIN_LANE_HEIGHT / unit,
+      minWeight: minHeight / unit,
     };
     draggingResize.set(laneIndex);
     return true;
@@ -760,12 +810,14 @@ export function ScopeChart(props: ScopeChartProps) {
     return bounds.top + bounds.height - 5;
   };
 
-  const plotCursor = (): "grab" | "grabbing" | "col-resize" | "row-resize" | "move" => {
+  const plotCursor = (): "grab" | "grabbing" | "crosshair" | "col-resize" | "row-resize" | "move" => {
     const g = plotGesture();
     if (g === "pan") return "grabbing";
+    if (g === "box") return "crosshair";
     if (g === "xLine") return "col-resize";
     if (g === "yLine") return "row-resize";
     if (g === "xArrow" || g === "yArrow") return "move";
+    if (props.boxZoom()) return "crosshair";
     const hit = hoverHit();
     if (hit === "xLine") return "col-resize";
     if (hit === "yLine") return "row-resize";
@@ -774,7 +826,18 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   return (
-    <View testID="scope-chart" style={{ flex: 1, flexDirection: "column" }}>
+    <View
+      testID="scope-chart"
+      style={{
+        flex: 1,
+        flexDirection: "column",
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: "rgba(127,127,127,0.14)",
+        backgroundColor: "rgba(127,127,127,0.02)",
+        overflow: "hidden",
+      }}
+    >
       <View
         testID="lanes-viewport"
         style={{ flex: 1, position: "relative" }}
@@ -810,8 +873,8 @@ export function ScopeChart(props: ScopeChartProps) {
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 5,
-                    paddingLeft: 6,
-                    paddingRight: 6,
+                    paddingLeft: 8,
+                    paddingRight: 8,
                     cursor: draggingLane() === idx ? "grabbing" : "grab",
                     transitionProperty: "all",
                     transitionDuration: 160,
@@ -842,8 +905,8 @@ export function ScopeChart(props: ScopeChartProps) {
                       flexDirection: "column",
                       flex: 1,
                       alignSelf: "stretch",
-                      justifyContent: many ? "space-between" : "center",
-                      gap: many ? 0 : 1,
+                      justifyContent: "center",
+                      gap: many ? 6 : 0,
                       overflow: "hidden",
                     }}
                   >
@@ -855,39 +918,56 @@ export function ScopeChart(props: ScopeChartProps) {
                             testID={`channel-label-${channel()}`}
                             style={{
                               flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              flex: many ? 1 : undefined,
+                              alignItems: "stretch",
+                              gap: 6,
+                              flex: many ? undefined : 1,
+                              minHeight: 0,
                               overflow: "hidden",
                             }}
                           >
                             <View
                               style={{
                                 width: 3,
-                                height: many ? 12 : 16,
                                 borderRadius: 2,
                                 backgroundColor: ch.color,
+                                opacity: 0.9,
+                                alignSelf: many ? "center" : "stretch",
+                                height: many ? 20 : undefined,
                               }}
                             />
-                            <Text style={{ fontSize: many ? 10 : 12, fontWeight: "700", color: ch.color }}>
-                              {ch.label}
-                            </Text>
-                            <Text
+                            <View
                               style={{
-                                fontSize: many ? 9 : 11,
-                                color: ch.color,
-                                fontVariant: ["tabular-nums"],
+                                flexDirection: "column",
+                                flex: 1,
+                                minWidth: 0,
+                                justifyContent: "center",
+                                gap: 1,
+                                overflow: "hidden",
                               }}
                             >
-                              {formatReadout(channel())}
-                            </Text>
-                            <Text
-                              testID={`channel-name-label-${channel()}`}
-                              class="text-muted-foreground"
-                              style={{ fontSize: 9 }}
-                            >
-                              {props.channelNames()[channel()] ?? ch.name}
-                            </Text>
+                              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
+                                <Text style={{ fontSize: many ? 10 : 12, fontWeight: "700", color: ch.color }}>
+                                  {ch.label}
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: many ? 9 : 11,
+                                    fontWeight: "600",
+                                    color: ch.color,
+                                    fontVariant: ["tabular-nums"],
+                                  }}
+                                >
+                                  {formatReadout(channel())}
+                                </Text>
+                              </View>
+                              <Text
+                                testID={`channel-name-label-${channel()}`}
+                                class="text-muted-foreground"
+                                style={{ fontSize: many ? 9 : 10, fontWeight: "500" }}
+                              >
+                                {props.channelNames()[channel()] ?? ch.name}
+                              </Text>
+                            </View>
                           </View>
                         );
                       }}
@@ -1107,14 +1187,8 @@ export function ScopeChart(props: ScopeChartProps) {
             onResponderTerminationRequest={() => false}
             onResponderGrant={(e) => onGrant(e)}
             onResponderMove={(e) => onMove(e)}
-            onResponderRelease={() => {
-              drag = null;
-              plotGesture.set(null);
-            }}
-            onResponderTerminate={() => {
-              drag = null;
-              plotGesture.set(null);
-            }}
+            onResponderRelease={() => finishDrag(true)}
+            onResponderTerminate={() => finishDrag(false)}
             draw={(cx, { width, height }) => {
               plotWidth = width;
               plotHeight = height;
@@ -1316,6 +1390,39 @@ export function ScopeChart(props: ScopeChartProps) {
                       `${a.label}–${b.label} 总 ΔV ${Math.abs(b.value - a.value).toFixed(3)}`
                     );
                   }
+                }
+              }
+
+              const box = boxSelection();
+              if (box) {
+                const left = Math.min(box.x0, box.x1);
+                const right = Math.max(box.x0, box.x1);
+                const top = Math.min(box.y0, box.y1);
+                const bottom = Math.max(box.y0, box.y1);
+                const [x0, x1] = currentRange();
+                const span = x1 - x0;
+                cx.fillStyle = "rgba(59,130,246,0.14)";
+                cx.fillRect(left, top, right - left, bottom - top);
+                cx.strokeStyle = "#3b82f6";
+                cx.lineWidth = 1.25;
+                cx.setLineDash([5, 4]);
+                cx.beginPath();
+                cx.moveTo(Math.round(left) + 0.5, Math.round(top) + 0.5);
+                cx.lineTo(Math.round(right) + 0.5, Math.round(top) + 0.5);
+                cx.lineTo(Math.round(right) + 0.5, Math.round(bottom) + 0.5);
+                cx.lineTo(Math.round(left) + 0.5, Math.round(bottom) + 0.5);
+                cx.closePath();
+                cx.stroke();
+                cx.setLineDash([]);
+                if (span > 0 && width > 0) {
+                  const t1 = x0 + (left / width) * span;
+                  const t2 = x0 + (right / width) * span;
+                  chipAt(
+                    `${formatTimeValue(t1, span)} – ${formatTimeValue(t2, span)}`,
+                    Math.min(left + 6, width - 120),
+                    Math.max(top + 5, 4),
+                    "#3b82f6"
+                  );
                 }
               }
 
