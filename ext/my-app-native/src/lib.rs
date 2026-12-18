@@ -3,6 +3,7 @@
 //! generated from these types into `.nsh/types/my-app-native.d.ts`.
 
 use nsh_base::theme;
+use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
 /// What the nshm exports to TSX, imported from `my-app-native`.
@@ -11,6 +12,7 @@ fn native(registry: &mut Registry) {
     registry
         .register::<Badge>()
         .module::<Format>()
+        .module::<WaveFiles>()
         .class::<Counter>();
 }
 
@@ -57,6 +59,43 @@ impl Format {
             1 => "once".to_owned(),
             2 => "twice".to_owned(),
             n => format!("{n} times"),
+        }
+    }
+}
+
+/// Waveform library file helpers.
+#[module]
+pub struct WaveFiles;
+
+#[module]
+impl WaveFiles {
+    /// Writes bytes to a file, creating its parent directories.
+    pub async fn save_file(path: String, data: Vec<u8>) -> Result<(), String> {
+        blocking(move || -> Result<(), String> {
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            std::fs::write(&path, data).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Opens the native folder picker and resolves with the selected path, or null.
+    pub async fn pick_folder(initial: Option<String>) -> Result<Option<String>, String> {
+        let mut dialog = OpenDialog::folders()
+            .multiple(false)
+            .button_label("选择此文件夹");
+        if let Some(dir) = initial.filter(|dir| !dir.trim().is_empty()) {
+            dialog = dialog.directory(dir);
+        }
+        match pick_paths(dialog).await {
+            Ok(Some(paths)) => Ok(paths
+                .into_iter()
+                .next()
+                .map(|path| path.to_string_lossy().into_owned())),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error.to_string()),
         }
     }
 }

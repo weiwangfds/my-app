@@ -1,7 +1,18 @@
 import { expect, open, test, type App } from "nsh/test";
 
+const STORAGE_DIR_KEY = "waveform-storage-dir";
+const TEST_WAVEFORM_DIR = "/Users/wangwei/Downloads";
+
 const openScope = async (storage?: Record<string, string>, height = 800) => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1080, height, storage });
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height,
+    storage: { [STORAGE_DIR_KEY]: TEST_WAVEFORM_DIR, ...(storage ?? {}) },
+  });
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  await app.waitFor("id:wave-file-act.csv", { timeout: 20_000 });
+  await app.press("id:wave-file-act.csv");
   await app.waitFor("id:scope-chart", { timeout: 20_000 });
   return app;
 };
@@ -23,6 +34,71 @@ const onlyChannel = async (app: App, keep: number) => {
     if (i !== keep) await app.press(`id:channel-toggle-${i}`);
   }
 };
+
+test("first launch asks for storage location and allows changing it", async () => {
+  const dir = `/tmp/nsh-wave-lib-${Date.now()}`;
+  const nextDir = `${dir}-next`;
+  const app = await open("./App.tsx", { platform: "macos", width: 1080, height: 800 });
+  await app.waitFor("id:storage-setup", { timeout: 20_000 });
+  expect(app.value("id:storage-path-input")).toContain("Waveforms");
+
+  await app.clear("id:storage-path-input");
+  await app.type("id:storage-path-input", dir);
+  await app.press("id:storage-confirm");
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  expect(app.storage()[STORAGE_DIR_KEY]).toBe(dir);
+  expect(app.texts()).toContain(dir);
+
+  await app.press("id:change-storage");
+  expect(app.shows("id:storage-setup")).toBe(true);
+  expect(app.value("id:storage-path-input")).toBe(dir);
+  await app.clear("id:storage-path-input");
+  await app.type("id:storage-path-input", nextDir);
+  await app.press("id:storage-cancel");
+  expect(app.shows("id:home-screen")).toBe(true);
+  expect(app.storage()[STORAGE_DIR_KEY]).toBe(dir);
+
+  await app.press("id:change-storage");
+  await app.clear("id:storage-path-input");
+  await app.type("id:storage-path-input", nextDir);
+  await app.press("id:storage-confirm");
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  expect(app.storage()[STORAGE_DIR_KEY]).toBe(nextDir);
+  expect(app.texts()).toContain(nextDir);
+});
+
+test("uploaded waveform files are listed and open in the viewer", async () => {
+  const dir = `/tmp/nsh-wave-upload-${Date.now()}`;
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    storage: { [STORAGE_DIR_KEY]: dir },
+  });
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().includes("还没有波形文件"));
+
+  const csv =
+    "0,0,0,0,0,0,0,0\n" +
+    "1,1,0.5,0.2,0.1,0.4,0.3,0.2\n" +
+    "2,0.5,0.8,0.3,0.2,0.5,0.4,0.3\n";
+  const data = new Uint8Array(csv.length);
+  for (let i = 0; i < csv.length; i++) data[i] = csv.charCodeAt(i);
+  app.onPick(() => [{ name: "demo.csv", type: "text/csv", data }]);
+
+  await app.press("id:upload-wave");
+  await app.waitUntil(() => app.shows("id:wave-file-demo.csv"));
+  expect(app.texts()).toContain("demo.csv");
+  expect(app.picks()[0]?.kind).toBe("files");
+
+  await app.press("id:wave-file-demo.csv");
+  await app.waitFor("id:scope-chart", { timeout: 20_000 });
+  expect(app.texts().some((text) => text.includes("离线数据 demo.csv"))).toBe(true);
+
+  await app.press("id:back-home");
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  expect(app.shows("id:wave-file-demo.csv")).toBe(true);
+});
 
 test("loads offline act.csv waveforms in stacked lanes with labels on the left", async () => {
   const app = await openScope();

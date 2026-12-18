@@ -11,8 +11,11 @@
     "nsh-o11y": "^0.4.1"
   },
   "capabilities": {
+    "homeDir": true,
+    "picker": true,
     "fs": {
-      "read": ["${homeDir}/Downloads"]
+      "read": ["/"],
+      "write": ["/"]
     },
     "windows": true
   }

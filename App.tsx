@@ -1,7 +1,12 @@
-import { computed, createMotion, effect, LayoutAnimation, motions, mount, signal, Storage, Text, View } from "nsh";
+import { computed, createMotion, effect, LayoutAnimation, motions, mount, Picker, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Window } from "nsh/desktop";
+import { mkdir, readdir, stat } from "fs/promises";
+import { homedir } from "os";
+import { basename, isAbsolute, join } from "path";
+import { WaveFiles } from "my-app-native";
+import { WaveLibrary, StorageSetup, type Notice, type WaveformFile } from "./Library";
 import { ScopeChart } from "./ScopeChart";
 import {
   CHANNELS,
@@ -49,6 +54,16 @@ const segmentButtonStyle = {
 const CHANNEL_IDS = CHANNELS.map((_, index) => index);
 const CHANNEL_NAMES_KEY = "channel-names";
 const AUTO_RANGE_KEY = "auto-range";
+const STORAGE_DIR_KEY = "waveform-storage-dir";
+const DEFAULT_STORAGE_DIR = (() => {
+  try {
+    return join(homedir(), "Waveforms");
+  } catch {
+    return "/tmp/Waveforms";
+  }
+})();
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const LANE_TRANSITION = {
   duration: 220,
   create: { type: "easeOut" as const, property: "opacity" as const, duration: 180 },
@@ -66,7 +81,7 @@ const activeWeightSum = (gs: number[][], hs: number[], flags: boolean[]) => {
   return sum > 0 ? sum : 1;
 };
 
-function App() {
+function WaveformViewer(props: { path: string; onBack: () => void }) {
   const groups = signal<number[][]>(CHANNEL_IDS.map((index) => [index]));
   const heights = signal<number[]>(CHANNEL_IDS.map(() => 1));
   const fitUnits = signal<number>(CHANNELS.length);
@@ -84,9 +99,7 @@ function App() {
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
 
-  effect(() => {
-    ensureLoaded();
-  });
+  void ensureLoaded(props.path);
 
   effect(() => {
     void Storage.getItem(AUTO_RANGE_KEY)
@@ -121,7 +134,7 @@ function App() {
   const datasetInfo = computed(() => {
     const m = meta();
     if (!m) return "正在加载离线数据…";
-    return `离线数据 act.csv · ${m.rows} 点 · ${m.channels} 通道 · ${formatTimeValue(m.span, m.span)}`;
+    return `离线数据 ${basename(m.path)} · ${m.rows} 点 · ${m.channels} 通道 · ${formatTimeValue(m.span, m.span)}`;
   });
 
   const allSeparate = computed(() => groups().every((group) => group.length <= 1));
@@ -334,6 +347,31 @@ function App() {
       <View style={{ flex: 1, flexDirection: "column", padding: 16, gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+            <View
+              role="button"
+              testID="back-home"
+              accessibilityLabel="返回文件列表"
+              onPress={props.onBack}
+              style={{
+                ...buttonStyle,
+                minWidth: 44,
+                paddingLeft: 10,
+                paddingRight: 10,
+                borderWidth: 1,
+                borderColor: "rgba(127,127,127,0.18)",
+                backgroundColor: "rgba(127,127,127,0.07)",
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+              }}
+              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
+                ← 文件列表
+              </Text>
+            </View>
             <View style={{ width: 4, height: 22, borderRadius: 2, backgroundColor: "#3b82f6" }} />
             <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
               示波器波形
@@ -875,6 +913,248 @@ function App() {
           />
         </If>
       </View>
+    </View>
+  );
+}
+
+function App() {
+  const storageLoaded = signal(false);
+  const storageDir = signal<string | null>(null);
+  const screen = signal<"home" | "viewer" | "settings">("home");
+  const selectedPath = signal<string | null>(null);
+  const files = signal<WaveformFile[]>([]);
+  const filesLoading = signal(false);
+  const filesError = signal<string | null>(null);
+  const notice = signal<Notice | null>(null);
+  const uploading = signal(false);
+  const storageDraft = signal(DEFAULT_STORAGE_DIR);
+  const storageError = signal<string | null>(null);
+  const storageSaving = signal(false);
+
+  const loadFiles = async (dir: string) => {
+    filesLoading.set(true);
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      const items: WaveformFile[] = [];
+      for (const entry of entries) {
+        if (entry.isDirectory() || !entry.name.toLowerCase().endsWith(".csv")) continue;
+        const path = join(dir, entry.name);
+        let size = 0;
+        let mtimeMs = 0;
+        try {
+          const info = await stat(path);
+          if (!info.isFile()) continue;
+          size = info.size;
+          mtimeMs = info.mtimeMs;
+        } catch {
+          continue;
+        }
+        items.push({ name: entry.name, path, size, mtimeMs });
+      }
+      items.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+      files.set(items);
+      filesError.set(null);
+    } catch (error) {
+      files.set([]);
+      filesError.set(errorText(error));
+    } finally {
+      filesLoading.set(false);
+    }
+  };
+
+  effect(() => {
+    void (async () => {
+      let saved: string | null = null;
+      try {
+        saved = await Storage.getItem(STORAGE_DIR_KEY);
+      } catch {
+        saved = null;
+      }
+      const dir = saved && saved.trim() ? saved.trim() : null;
+      storageDir.set(dir);
+      storageDraft.set(dir ?? DEFAULT_STORAGE_DIR);
+      storageLoaded.set(true);
+      if (dir) {
+        try {
+          await mkdir(dir, { recursive: true });
+        } catch {
+          // loadFiles reports unreadable folders.
+        }
+        await loadFiles(dir);
+      }
+    })();
+  });
+
+  const confirmStorage = async () => {
+    const raw = storageDraft().trim();
+    let dir = raw;
+    if (raw === "~") dir = homedir();
+    else if (raw.startsWith("~/") || raw.startsWith("~\\")) dir = join(homedir(), raw.slice(2));
+    if (!dir || !isAbsolute(dir)) {
+      storageError.set("请输入有效的绝对路径，或使用 ~ 开头的用户目录路径。");
+      return;
+    }
+    storageSaving.set(true);
+    storageError.set(null);
+    try {
+      await mkdir(dir, { recursive: true });
+      await Storage.setItem(STORAGE_DIR_KEY, dir);
+      storageDir.set(dir);
+      screen.set("home");
+      notice.set(null);
+      await loadFiles(dir);
+    } catch (error) {
+      storageError.set(errorText(error));
+    } finally {
+      storageSaving.set(false);
+    }
+  };
+
+  const pickStorageFolder = async () => {
+    storageError.set(null);
+    try {
+      const picked = await WaveFiles.pickFolder(storageDraft().trim() || null);
+      if (picked) storageDraft.set(picked);
+    } catch (error) {
+      storageError.set(errorText(error));
+    }
+  };
+
+  const uploadWaveforms = async () => {
+    const dir = storageDir();
+    if (!dir || uploading()) return;
+    uploading.set(true);
+    notice.set(null);
+    try {
+      const picked = await Picker.pickFiles({
+        multiple: true,
+        limit: 20,
+        filters: [{ name: "波形文件 (CSV)", extensions: ["csv"] }],
+      });
+      if (!picked.length) return;
+      const errors: string[] = [];
+      let saved = 0;
+      for (const item of picked) {
+        if (item.status !== "read" || !item.file) {
+          errors.push(`${item.name}：文件过大`);
+          continue;
+        }
+        const name = basename(item.name);
+        if (!name.toLowerCase().endsWith(".csv")) {
+          errors.push(`${item.name}：仅支持 CSV 波形文件`);
+          continue;
+        }
+        try {
+          const bytes = await item.file.bytes();
+          await WaveFiles.saveFile(join(dir, name), bytes);
+          saved += 1;
+        } catch (error) {
+          errors.push(`${name}：${errorText(error)}`);
+        }
+      }
+      await loadFiles(dir);
+      if (errors.length) {
+        notice.set({
+          kind: saved > 0 ? "info" : "error",
+          text: `${saved > 0 ? `已上传 ${saved} 个文件；` : ""}${errors.join("；")}`,
+        });
+      } else if (saved > 0) {
+        notice.set({ kind: "info", text: `已上传 ${saved} 个波形文件` });
+      }
+    } catch (error) {
+      notice.set({ kind: "error", text: errorText(error) });
+    } finally {
+      uploading.set(false);
+    }
+  };
+
+  const changeStorage = () => {
+    storageDraft.set(storageDir() ?? DEFAULT_STORAGE_DIR);
+    storageError.set(null);
+    screen.set("settings");
+  };
+
+  const openFile = (file: WaveformFile) => {
+    selectedPath.set(file.path);
+    screen.set("viewer");
+  };
+
+  const backHome = () => {
+    screen.set("home");
+    const dir = storageDir();
+    if (dir) void loadFiles(dir);
+  };
+
+  return (
+    <View style={{ flex: 1 }} class="bg-background">
+      <If
+        when={!storageLoaded()}
+        else={
+          <If
+            when={storageDir() === null}
+            else={
+              <If
+                when={screen() === "settings"}
+                else={
+                  <If
+                    when={screen() === "viewer" && selectedPath() !== null}
+                    else={
+                      <WaveLibrary
+                        storageDir={storageDir() ?? ""}
+                        files={files()}
+                        loading={filesLoading()}
+                        error={filesError()}
+                        notice={notice()}
+                        uploading={uploading()}
+                        onUpload={() => void uploadWaveforms()}
+                        onRefresh={() => {
+                          const dir = storageDir();
+                          if (dir) void loadFiles(dir);
+                        }}
+                        onChangeStorage={changeStorage}
+                        onOpen={openFile}
+                      />
+                    }
+                  >
+                    <WaveformViewer path={selectedPath() ?? ""} onBack={backHome} />
+                  </If>
+                }
+              >
+                <StorageSetup
+                  editing
+                  value={storageDraft()}
+                  error={storageError()}
+                  saving={storageSaving()}
+                  onChange={(value) => storageDraft.set(value)}
+                  onPickFolder={() => void pickStorageFolder()}
+                  onConfirm={() => void confirmStorage()}
+                  onCancel={() => {
+                    storageError.set(null);
+                    screen.set("home");
+                  }}
+                />
+              </If>
+            }
+          >
+            <StorageSetup
+              editing={false}
+              value={storageDraft()}
+              error={storageError()}
+              saving={storageSaving()}
+              onChange={(value) => storageDraft.set(value)}
+              onPickFolder={() => void pickStorageFolder()}
+              onConfirm={() => void confirmStorage()}
+              onCancel={() => {}}
+            />
+          </If>
+        }
+      >
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+          <Text testID="app-loading" class="text-muted-foreground" style={{ fontSize: 13 }}>
+            正在加载…
+          </Text>
+        </View>
+      </If>
     </View>
   );
 }

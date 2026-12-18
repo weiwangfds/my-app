@@ -6,7 +6,6 @@ import { createTimeSeries, setNativeBackend, type WritableSeriesStore } from "ns
 // Keep the samples in Rust (nsh-o11y's optional native backend).
 setNativeBackend(native);
 
-export const CSV_PATH = "/Users/wangwei/Downloads/act.csv";
 export const MIN_CHANNELS = 1;
 export const MAX_CHANNELS = 7;
 export const DEFAULT_CHANNELS = 4;
@@ -305,29 +304,33 @@ export function sampleChannel(channel: number, time: number): number {
   return ya + (yb - ya) * ((time - xa) / (xb - xa));
 }
 
-let loading: Promise<void> | null = null;
+let loadSeq = 0;
 
-export function ensureLoaded(): Promise<void> {
-  if (!loading) {
-    loading = (async () => {
-      try {
-        const text = await readFile(CSV_PATH, "utf8");
-        const parsed = parseCsv(text);
-        rawData = { xs: parsed.xs, ys: parsed.ys };
-        store.setData(parsed.xs, parsed.ys);
-        meta.set({
-          path: CSV_PATH,
-          rows: parsed.rows,
-          channels: MAX_CHANNELS,
-          span: parsed.span,
-          step: parsed.step,
-          invalid: parsed.invalid,
-          ranges: parsed.ranges,
-        });
-      } catch (error) {
-        loadError.set(error instanceof Error ? error.message : String(error));
-      }
-    })();
-  }
-  return loading;
+export function ensureLoaded(path: string): Promise<void> {
+  const seq = ++loadSeq;
+  rawData = null;
+  store.clear();
+  meta.set(null);
+  loadError.set(null);
+  return (async () => {
+    try {
+      const text = await readFile(path, "utf8");
+      if (seq !== loadSeq) return;
+      const parsed = parseCsv(text);
+      rawData = { xs: parsed.xs, ys: parsed.ys };
+      store.setData(parsed.xs, parsed.ys);
+      meta.set({
+        path,
+        rows: parsed.rows,
+        channels: MAX_CHANNELS,
+        span: parsed.span,
+        step: parsed.step,
+        invalid: parsed.invalid,
+        ranges: parsed.ranges,
+      });
+    } catch (error) {
+      if (seq !== loadSeq) return;
+      loadError.set(error instanceof Error ? error.message : String(error));
+    }
+  })();
 }
