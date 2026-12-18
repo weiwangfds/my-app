@@ -1,0 +1,293 @@
+import { basename, dirname, join } from "path";
+import { signal } from "nsh";
+import { WaveFile, WaveFiles } from "my-app-native";
+
+export const MIN_CHANNELS = 1;
+export const MAX_CHANNELS = 7;
+export const DEFAULT_CHANNELS = 4;
+
+const CHANNEL_COLORS = ["#fbbf24", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#fb7185", "#60a5fa"];
+const WAVE_CACHE_DIR = ".waveforms";
+
+export interface ChannelDef {
+  label: string;
+  name: string;
+  color: string;
+}
+
+export const CHANNELS: ChannelDef[] = CHANNEL_COLORS.map((color, i) => ({
+  label: `CH${i}`,
+  name: `信号 ${i}`,
+  color,
+}));
+
+export interface ChannelRange {
+  min: number;
+  max: number;
+}
+
+export interface DatasetMeta {
+  path: string;
+  rows: number;
+  channels: number;
+  span: number; // microseconds
+  step: number; // microseconds
+  invalid: number;
+  ranges: ChannelRange[];
+}
+
+export const meta = signal<DatasetMeta | null>(null);
+export const loadError = signal<string | null>(null);
+
+export function waveCachePath(sourcePath: string): string {
+  if (sourcePath.toLowerCase().endsWith(".wfm")) return sourcePath;
+  return join(dirname(sourcePath), WAVE_CACHE_DIR, `${basename(sourcePath)}.wfm`);
+}
+
+export function waveDisplayPath(path: string): string {
+  return path.toLowerCase().endsWith(".wfm") ? path.slice(0, -4) : path;
+}
+
+export function decodeWaveMeta(displayPath: string, values: number[]): DatasetMeta {
+  const rows = Math.max(0, Math.floor(values[0] ?? 0));
+  const channels = Math.max(1, Math.floor(values[1] ?? MAX_CHANNELS));
+  const span = Number.isFinite(values[2]) ? values[2] : 0;
+  const step = Number.isFinite(values[3]) ? values[3] : 0;
+  const invalid = Math.max(0, Math.floor(values[4] ?? 0));
+  const ranges: ChannelRange[] = CHANNELS.map((_, index) => {
+    const min = values[5 + index * 2];
+    const max = values[6 + index * 2];
+    return {
+      min: Number.isFinite(min) ? min : 0,
+      max: Number.isFinite(max) ? max : 1,
+    };
+  });
+  return { path: displayPath, rows, channels, span, step, invalid, ranges };
+}
+
+let activeWave: WaveFile | null = null;
+
+const traceOptions = (o: {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  density?: number;
+}) => [o.x0, o.x1, o.y0, o.y1, o.left, o.top, o.width, o.height, o.density ?? 1];
+
+// Compatibility view over the Rust-backed .wfm reader used by ScopeChart.
+export const store = {
+  length(): number {
+    const m = meta();
+    return m ? m.rows : 0;
+  },
+  lowerBound(x: number): number {
+    if (!activeWave) return 0;
+    try {
+      return activeWave.lowerBound(x);
+    } catch {
+      return 0;
+    }
+  },
+  upperBound(x: number): number {
+    if (!activeWave) return 0;
+    try {
+      return activeWave.upperBound(x);
+    } catch {
+      return store.length();
+    }
+  },
+  nearest(x: number): number {
+    if (!activeWave) return -1;
+    try {
+      return activeWave.nearest(x);
+    } catch {
+      return -1;
+    }
+  },
+  extent(channel: number, i0: number, i1: number): [number, number] {
+    if (!activeWave) return [Infinity, -Infinity];
+    try {
+      const range = activeWave.extent(channel, i0, i1);
+      return range.length >= 2 ? [range[0], range[1]] : [Infinity, -Infinity];
+    } catch {
+      return [Infinity, -Infinity];
+    }
+  },
+  y(channel: number, index: number): number {
+    if (!activeWave) return NaN;
+    try {
+      return activeWave.y(channel, index);
+    } catch {
+      return NaN;
+    }
+  },
+  trace(
+    channel: number,
+    options: {
+      x0: number;
+      x1: number;
+      y0: number;
+      y1: number;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      density?: number;
+    },
+  ): string {
+    if (!activeWave) return "";
+    try {
+      return activeWave.trace(channel, traceOptions(options));
+    } catch {
+      return "";
+    }
+  },
+};
+
+export function minViewSpan(fullSpan: number): number {
+  return Math.max(fullSpan / 20000, 0.0005);
+}
+
+export function clampView(a: number, b: number, fullSpan: number): [number, number] {
+  const minSpan = minViewSpan(fullSpan);
+  let width = Math.max(minSpan, Math.min(fullSpan, b - a));
+  let x0 = a;
+  if (x0 < 0) x0 = 0;
+  if (x0 + width > fullSpan) x0 = fullSpan - width;
+  return [x0, x0 + width];
+}
+
+export function zoomRange(range: [number, number], fullSpan: number, factor: number, pivotFraction: number): [number, number] {
+  const x0 = range[0];
+  const x1 = range[1];
+  const oldSpan = x1 - x0;
+  const pivot = x0 + oldSpan * Math.min(1, Math.max(0, pivotFraction));
+  const newSpan = Math.max(minViewSpan(fullSpan), Math.min(fullSpan, oldSpan / factor));
+  const n0 = pivot - (pivot - x0) * (newSpan / oldSpan);
+  return clampView(n0, n0 + newSpan, fullSpan);
+}
+
+export interface TimeTick {
+  value: number;
+  label: string;
+}
+
+export interface TimeAxis {
+  unit: string;
+  ticks: TimeTick[];
+}
+
+function timeUnitForSpan(spanUs: number): { name: string; perUs: number } {
+  if (spanUs >= 1000) return { name: "ms", perUs: 0.001 };
+  if (spanUs >= 1) return { name: "µs", perUs: 1 };
+  if (spanUs >= 0.001) return { name: "ns", perUs: 1000 };
+  return { name: "ps", perUs: 1e6 };
+}
+
+export function formatTimeValue(us: number, spanUs: number): string {
+  const unit = timeUnitForSpan(spanUs);
+  return `${(us * unit.perUs).toFixed(2)} ${unit.name}`;
+}
+
+export function timeAxis(x0: number, x1: number, width: number): TimeAxis {
+  const span = x1 - x0;
+  if (!(span > 0) || !(width > 0)) return { unit: "µs", ticks: [] };
+  const unit = timeUnitForSpan(span);
+  const d0 = x0 * unit.perUs;
+  const d1 = x1 * unit.perUs;
+  const dspan = span * unit.perUs;
+  const target = Math.max(3, Math.floor(width / 110));
+  const raw = dspan / target;
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  const fraction = raw / power;
+  const step = (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power;
+  let decimals = 0;
+  let scaled = step;
+  while (scaled < 1 && decimals < 5) {
+    scaled *= 10;
+    decimals++;
+  }
+  const ticks: TimeTick[] = [];
+  const start = Math.ceil(d0 / step - 1e-9) * step;
+  for (let i = 0; i < 200; i++) {
+    const displayValue = start + i * step;
+    if (displayValue > d1 + step * 1e-6) break;
+    const shown = Math.abs(displayValue) < step * 1e-9 ? 0 : displayValue;
+    ticks.push({ value: shown / unit.perUs, label: `${shown.toFixed(decimals)} ${unit.name}` });
+  }
+  return { unit: unit.name, ticks };
+}
+
+export interface CursorLine {
+  id: number;
+  label: string; // X1, X2 … / Y1, Y2 …
+  mode: "x" | "y";
+  time: number; // X line position (µs)
+  channel: number; // Y line lane channel (-1: merged global scale)
+  value: number; // Y line voltage
+}
+
+export interface MeasureState {
+  lines: CursorLine[];
+  nextId: number;
+  arrowX: number; // fraction: vertical arrow x for Y intervals
+  arrowY: number; // fraction: horizontal arrow y for X intervals
+}
+
+export function emptyMeasureState(): MeasureState {
+  return { lines: [], nextId: 1, arrowX: 0.5, arrowY: 0.5 };
+}
+
+export function sampleChannel(channel: number, time: number): number {
+  if (!activeWave) return NaN;
+  try {
+    return activeWave.sample(channel, time);
+  } catch {
+    return NaN;
+  }
+}
+
+let loadSeq = 0;
+
+export function ensureLoaded(path: string): Promise<void> {
+  const seq = ++loadSeq;
+  const previous = activeWave;
+  activeWave = null;
+  try {
+    previous?.dispose();
+  } catch {
+    // Already disposed.
+  }
+  meta.set(null);
+  loadError.set(null);
+  return (async () => {
+    try {
+      let dataPath = path;
+      if (!path.toLowerCase().endsWith(".wfm")) {
+        dataPath = waveCachePath(path);
+        await WaveFiles.convertCsv(path, dataPath);
+        if (seq !== loadSeq) return;
+      }
+      const wave = new WaveFile(dataPath);
+      const values = await wave.open();
+      if (seq !== loadSeq) {
+        try {
+          wave.dispose();
+        } catch {
+          // Already disposed.
+        }
+        return;
+      }
+      activeWave = wave;
+      meta.set(decodeWaveMeta(waveDisplayPath(path), values));
+    } catch (error) {
+      if (seq !== loadSeq) return;
+      loadError.set(error instanceof Error ? error.message : String(error));
+    }
+  })();
+}

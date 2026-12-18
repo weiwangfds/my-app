@@ -1,0 +1,475 @@
+import { Path2D, pixelRatio, type CanvasRenderingContext2D } from "nsh";
+import type { ChartTheme } from "nsh-o11y";
+import {
+  CHANNELS,
+  formatTimeValue,
+  store,
+  timeAxis,
+  type CursorLine,
+  type DatasetMeta,
+  type MeasureState,
+} from "../scopeData";
+import { Y_AXIS } from "./constants";
+import type { BoxRect, HoverInfo, LaneAnimState, PlotRange } from "./types";
+
+export interface WaveLanesContext {
+  theme: () => ChartTheme;
+  meta: () => DatasetMeta | null;
+  lanes: () => number[][];
+  laneRanges: () => PlotRange[];
+  laneHeightsPx: () => number[];
+  laneAnim: () => LaneAnimState | null;
+  displayRange: () => [number, number] | null;
+  currentRange: () => [number, number];
+}
+
+export function drawWaveLanes(cx: CanvasRenderingContext2D, width: number, height: number, ctx: WaveLanesContext): void {
+  const { theme, meta, lanes, laneRanges, laneHeightsPx, laneAnim, displayRange, currentRange } = ctx;
+  if (!(width > 0) || !(height > 0)) return;
+              const t = theme();
+              const m = meta();
+              if (!m) return;
+              const ls = lanes();
+              const ranges = laneRanges();
+              const laneHs = laneHeightsPx();
+              const anim = laneAnim();
+              const animProgress = anim?.progress ?? 0;
+              const liveTops: number[] = [];
+              let liveTop = 0;
+              for (let i = 0; i < ls.length; i++) {
+                liveTops.push(liveTop);
+                liveTop += laneHs[i] ?? 0;
+              }
+              const [x0, x1] = displayRange() ?? currentRange();
+              const ticks = timeAxis(x0, x1, width).ticks;
+
+              cx.lineWidth = 1;
+              cx.strokeStyle = t.grid;
+              cx.beginPath();
+              cx.moveTo(0.5, 0);
+              cx.lineTo(0.5, height);
+              cx.stroke();
+              for (const tick of ticks) {
+                const x = Math.round(((tick.value - x0) / (x1 - x0)) * width) + 0.5;
+                cx.beginPath();
+                cx.moveTo(x, 0);
+                cx.lineTo(x, height);
+                cx.stroke();
+              }
+
+              cx.lineJoin = "round";
+              cx.lineCap = "butt";
+
+              for (let lane = 0; lane < ls.length; lane++) {
+                const laneChannels = ls[lane];
+                const range = ranges[lane];
+                const newTop = liveTops[lane] ?? 0;
+                const newHeight = laneHs[lane] ?? 0;
+                const old = anim?.from[laneChannels.join(",")];
+                const laneTop = old ? old.top * (1 - animProgress) + newTop * animProgress : newTop;
+                const laneHeight = old ? old.height * (1 - animProgress) + newHeight * animProgress : newHeight;
+                cx.strokeStyle = t.grid;
+                cx.lineWidth = 1;
+                if (lane > 0) {
+                  const y = Math.round(laneTop) + 0.5;
+                  cx.beginPath();
+                  cx.moveTo(0, y);
+                  cx.lineTo(width, y);
+                  cx.stroke();
+                }
+                if (!range || !(laneHeight > 0) || !laneChannels.length) continue;
+                const y0 = range.y0;
+                const y1 = range.y1;
+                const padY = Math.min(7, laneHeight * 0.08);
+                const traceHeight = Math.max(1, laneHeight - padY * 2);
+                if (y0 < 0 && y1 > 0) {
+                  const zero = laneTop + padY + ((y1 - 0) / (y1 - y0)) * traceHeight;
+                  cx.strokeStyle = t.grid;
+                  cx.lineWidth = 1;
+                  cx.setLineDash([2, 3]);
+                  cx.beginPath();
+                  cx.moveTo(0, Math.round(zero) + 0.5);
+                  cx.lineTo(width, Math.round(zero) + 0.5);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                }
+                for (const channel of laneChannels) {
+                  const d = store.trace(channel, {
+                    x0,
+                    x1,
+                    y0,
+                    y1,
+                    left: 0,
+                    top: laneTop + padY,
+                    width,
+                    height: traceHeight,
+                    density: pixelRatio(),
+                  });
+                  if (!d) continue;
+                  cx.strokeStyle = CHANNELS[channel].color;
+                  cx.lineWidth = laneChannels.length > 1 ? 1.35 : 1.7;
+                  cx.stroke(new Path2D(d));
+                }
+              }
+}
+
+export interface ScopeOverlayContext {
+  width: number;
+  height: number;
+  theme: () => ChartTheme;
+  meta: () => DatasetMeta | null;
+  measurement: () => MeasureState;
+  displayRange: () => [number, number] | null;
+  currentRange: () => [number, number];
+  channelLanes: () => number[];
+  voltToY: (channel: number, value: number, height: number) => number;
+  boxSelection: () => BoxRect | null;
+  hoverInfo: () => HoverInfo | null;
+}
+
+export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlayContext): void {
+  const {
+    width,
+    height,
+    theme,
+    meta,
+    measurement,
+    displayRange,
+    currentRange,
+    channelLanes,
+    voltToY,
+    boxSelection,
+    hoverInfo,
+  } = ctx;
+  if (!(width > 0) || !(height > 0)) return;
+  const t = theme();
+  const m = meta();
+  if (!m) return;
+  const meas = measurement();
+  const [x0, x1] = displayRange() ?? currentRange();
+              const span0 = x1 - x0;
+              const font = `${t.fontSize}px ${t.fontFamily}`;
+
+              const chipAt = (text: string, desiredLeft: number, desiredTop: number, color: string) => {
+                cx.font = font;
+                const w = cx.measureText(text).width + 12;
+                const h = 18;
+                const left = Math.max(3, Math.min(width - w - 3, desiredLeft));
+                const top = Math.max(3, Math.min(height - h - 3, desiredTop));
+                cx.beginPath();
+                cx.roundRect(left, top, w, h, 4);
+                cx.globalAlpha = 0.95;
+                cx.fillStyle = t.surface;
+                cx.fill();
+                cx.globalAlpha = 1;
+                cx.strokeStyle = t.grid;
+                cx.lineWidth = 1;
+                cx.stroke();
+                cx.fillStyle = color;
+                cx.textAlign = "left";
+                cx.textBaseline = "middle";
+                cx.fillText(text, left + 6, top + h / 2);
+              };
+
+              if (span0 > 0 && meas.lines.length > 0) {
+                const palette = ["#f97316", "#8b5cf6", "#10b981", "#e11d48", "#eab308", "#06b6d4"];
+                const measureColor = "#0ea5e9";
+                const xOf = (time: number) => ((time - x0) / span0) * width;
+                const laneOf = channelLanes();
+                const xLines = meas.lines.filter((line) => line.mode === "x").slice().sort((a, b) => a.id - b.id);
+                const yLines = meas.lines
+                  .filter((line) => line.mode === "y" && line.channel >= 0 && laneOf[line.channel] >= 0)
+                  .slice()
+                  .sort((a, b) => a.id - b.id);
+                const xColor = new Map<number, string>();
+                const yColor = new Map<number, string>();
+                xLines.forEach((line, i) => xColor.set(line.id, palette[i % palette.length]));
+                yLines.forEach((line, i) => yColor.set(line.id, palette[i % palette.length]));
+
+                for (const line of xLines) {
+                  const color = xColor.get(line.id) ?? palette[0];
+                  const x = xOf(line.time);
+                  cx.strokeStyle = color;
+                  cx.lineWidth = 1.2;
+                  cx.setLineDash([4, 3]);
+                  cx.beginPath();
+                  cx.moveTo(Math.round(x) + 0.5, 0);
+                  cx.lineTo(Math.round(x) + 0.5, height);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                  chipAt(`${line.label} ${formatTimeValue(line.time, span0)}`, x + 6, 4, color);
+                }
+
+                const drawHArrow = (leftX: number, rightX: number, y: number, text: string, below = false) => {
+                  cx.strokeStyle = measureColor;
+                  cx.fillStyle = measureColor;
+                  cx.lineWidth = 1.4;
+                  cx.setLineDash([]);
+                  cx.beginPath();
+                  cx.moveTo(leftX, y);
+                  cx.lineTo(rightX, y);
+                  cx.stroke();
+                  cx.beginPath();
+                  cx.moveTo(leftX, y);
+                  cx.lineTo(leftX + 8, y - 4);
+                  cx.lineTo(leftX + 8, y + 4);
+                  cx.closePath();
+                  cx.fill();
+                  cx.beginPath();
+                  cx.moveTo(rightX, y);
+                  cx.lineTo(rightX - 8, y - 4);
+                  cx.lineTo(rightX - 8, y + 4);
+                  cx.closePath();
+                  cx.fill();
+                  cx.font = font;
+                  const w = cx.measureText(text).width + 12;
+                  chipAt(text, (leftX + rightX) / 2 - w / 2, below || y < 34 ? y + 6 : y - 24, measureColor);
+                };
+
+                const xSorted = xLines.slice().sort((a, b) => a.time - b.time);
+                const arrowY = meas.arrowY * height;
+                if (xSorted.length >= 2) {
+                  for (let i = 0; i < xSorted.length - 1; i++) {
+                    const a = xSorted[i];
+                    const b = xSorted[i + 1];
+                    const xa = xOf(a.time);
+                    const xb = xOf(b.time);
+                    drawHArrow(
+                      Math.min(xa, xb),
+                      Math.max(xa, xb),
+                      arrowY,
+                      `${a.label}–${b.label} Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}`,
+                      i % 2 === 1
+                    );
+                  }
+                  if (xSorted.length >= 3) {
+                    const a = xSorted[0];
+                    const b = xSorted[xSorted.length - 1];
+                    const xa = xOf(a.time);
+                    const xb = xOf(b.time);
+                    const totalY = arrowY < height * 0.6 ? Math.min(height - 12, arrowY + 32) : Math.max(12, arrowY - 32);
+                    drawHArrow(
+                      Math.min(xa, xb),
+                      Math.max(xa, xb),
+                      totalY,
+                      `${a.label}–${b.label} 总 Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}`
+                    );
+                  }
+                }
+
+                for (const line of yLines) {
+                  const color = yColor.get(line.id) ?? palette[0];
+                  const y = voltToY(line.channel, line.value, height);
+                  cx.strokeStyle = color;
+                  cx.lineWidth = 1.2;
+                  cx.setLineDash([4, 3]);
+                  cx.beginPath();
+                  cx.moveTo(0, Math.round(y) + 0.5);
+                  cx.lineTo(width, Math.round(y) + 0.5);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                  chipAt(`${line.label} ${line.value.toFixed(3)}`, 4, y - 24, color);
+                }
+
+                const drawVArrow = (topY: number, bottomY: number, x: number, text: string, leftSide = false) => {
+                  cx.strokeStyle = measureColor;
+                  cx.fillStyle = measureColor;
+                  cx.lineWidth = 1.4;
+                  cx.setLineDash([]);
+                  cx.beginPath();
+                  cx.moveTo(x, topY);
+                  cx.lineTo(x, bottomY);
+                  cx.stroke();
+                  cx.beginPath();
+                  cx.moveTo(x, topY);
+                  cx.lineTo(x - 4, topY + 8);
+                  cx.lineTo(x + 4, topY + 8);
+                  cx.closePath();
+                  cx.fill();
+                  cx.beginPath();
+                  cx.moveTo(x, bottomY);
+                  cx.lineTo(x - 4, bottomY - 8);
+                  cx.lineTo(x + 4, bottomY - 8);
+                  cx.closePath();
+                  cx.fill();
+                  cx.font = font;
+                  const w = cx.measureText(text).width + 12;
+                  let left = leftSide ? x - 10 - w : x + 10;
+                  if (left < 3) left = x + 10;
+                  if (left + w > width - 3) left = x - 10 - w;
+                  chipAt(text, left, (topY + bottomY) / 2 - 9, measureColor);
+                };
+
+                const arrowX = meas.arrowX * width;
+                const laneKeys: number[] = [];
+                const effectiveLane = (line: CursorLine) => laneOf[line.channel];
+                for (const line of yLines) {
+                  const key = effectiveLane(line);
+                  if (!laneKeys.includes(key)) laneKeys.push(key);
+                }
+                for (const key of laneKeys) {
+                  const group = yLines
+                    .filter((line) => effectiveLane(line) === key)
+                    .slice()
+                    .sort((a, b) => a.value - b.value);
+                  if (group.length < 2) continue;
+                  for (let i = 0; i < group.length - 1; i++) {
+                    const a = group[i];
+                    const b = group[i + 1];
+                    const ya = voltToY(a.channel, a.value, height);
+                    const yb = voltToY(b.channel, b.value, height);
+                    drawVArrow(
+                      Math.min(ya, yb),
+                      Math.max(ya, yb),
+                      arrowX,
+                      `${a.label}–${b.label} ΔV ${Math.abs(b.value - a.value).toFixed(3)}`,
+                      i % 2 === 1
+                    );
+                  }
+                  if (group.length >= 3) {
+                    const a = group[0];
+                    const b = group[group.length - 1];
+                    const ya = voltToY(a.channel, a.value, height);
+                    const yb = voltToY(b.channel, b.value, height);
+                    const totalX = arrowX < width * 0.6 ? Math.min(width - 110, arrowX + 32) : Math.max(110, arrowX - 32);
+                    drawVArrow(
+                      Math.min(ya, yb),
+                      Math.max(ya, yb),
+                      totalX,
+                      `${a.label}–${b.label} 总 ΔV ${Math.abs(b.value - a.value).toFixed(3)}`
+                    );
+                  }
+                }
+              }
+
+              const box = boxSelection();
+              if (box) {
+                const left = Math.min(box.x0, box.x1);
+                const right = Math.max(box.x0, box.x1);
+                const top = Math.min(box.y0, box.y1);
+                const bottom = Math.max(box.y0, box.y1);
+                const [x0, x1] = displayRange() ?? currentRange();
+                const span = x1 - x0;
+                cx.fillStyle = "rgba(59,130,246,0.14)";
+                cx.fillRect(left, top, right - left, bottom - top);
+                cx.strokeStyle = "#3b82f6";
+                cx.lineWidth = 1.25;
+                cx.setLineDash([5, 4]);
+                cx.beginPath();
+                cx.moveTo(Math.round(left) + 0.5, Math.round(top) + 0.5);
+                cx.lineTo(Math.round(right) + 0.5, Math.round(top) + 0.5);
+                cx.lineTo(Math.round(right) + 0.5, Math.round(bottom) + 0.5);
+                cx.lineTo(Math.round(left) + 0.5, Math.round(bottom) + 0.5);
+                cx.closePath();
+                cx.stroke();
+                cx.setLineDash([]);
+                if (span > 0 && width > 0) {
+                  const t1 = x0 + (left / width) * span;
+                  const t2 = x0 + (right / width) * span;
+                  chipAt(
+                    `${formatTimeValue(t1, span)} – ${formatTimeValue(t2, span)}`,
+                    Math.min(left + 6, width - 120),
+                    Math.max(top + 5, 4),
+                    "#3b82f6"
+                  );
+                }
+              }
+
+              const info = hoverInfo();
+              if (!info) return;
+              const px = info.fx * width;
+              const py = info.pyFrac * height;
+              const span = info.x1 - info.x0;
+
+              cx.strokeStyle = t.cursor;
+              cx.lineWidth = 1;
+              cx.setLineDash([3, 3]);
+              cx.beginPath();
+              cx.moveTo(Math.round(px) + 0.5, 0);
+              cx.lineTo(Math.round(px) + 0.5, height);
+              cx.stroke();
+              cx.setLineDash([]);
+
+              cx.beginPath();
+              cx.arc(px, py, 4, 0, Math.PI * 2);
+              cx.fillStyle = t.surface;
+              cx.fill();
+              cx.beginPath();
+              cx.arc(px, py, 2.6, 0, Math.PI * 2);
+              cx.fillStyle = CHANNELS[info.channel].color;
+              cx.fill();
+
+              cx.font = font;
+              const lines: { text: string; color: string }[] = [
+                { text: `t = ${formatTimeValue(info.time, span)}`, color: t.text },
+                { text: `${CHANNELS[info.channel].label}  ${info.value.toFixed(3)}`, color: CHANNELS[info.channel].color },
+              ];
+              let boxW = 0;
+              for (const line of lines) boxW = Math.max(boxW, cx.measureText(line.text).width);
+              boxW += 18;
+              const lineH = 16;
+              const boxH = lines.length * lineH + 10;
+              let bx = px + 12;
+              if (bx + boxW > width - 4) bx = px - 12 - boxW;
+              bx = Math.max(4, Math.min(width - boxW - 4, bx));
+              const by = Math.max(4, Math.min(height - boxH - 4, info.fy * height - boxH / 2));
+
+              cx.beginPath();
+              cx.roundRect(bx, by, boxW, boxH, 6);
+              cx.globalAlpha = 0.96;
+              cx.fillStyle = t.surface;
+              cx.fill();
+              cx.globalAlpha = 1;
+              cx.strokeStyle = t.grid;
+              cx.lineWidth = 1;
+              cx.stroke();
+
+              cx.textAlign = "left";
+              cx.textBaseline = "middle";
+              for (let i = 0; i < lines.length; i++) {
+                cx.fillStyle = lines[i].color;
+                cx.fillText(lines[i].text, bx + 9, by + 10 + i * lineH);
+              }
+}
+
+export interface XAxisContext {
+  width: number;
+  theme: () => ChartTheme;
+  meta: () => DatasetMeta | null;
+  gutterWidth: () => number;
+  displayRange: () => [number, number] | null;
+  currentRange: () => [number, number];
+}
+
+export function drawSharedXAxis(cx: CanvasRenderingContext2D, ctx: XAxisContext): void {
+  const { width, theme, meta, gutterWidth, displayRange, currentRange } = ctx;
+          const t = theme();
+          const m = meta();
+          const plotLeft = gutterWidth() + Y_AXIS;
+          if (!m || !(width > plotLeft)) return;
+          const [x0, x1] = displayRange() ?? currentRange();
+          const plotWidthAxis = width - plotLeft;
+          const ticks = timeAxis(x0, x1, plotWidthAxis).ticks;
+
+          cx.strokeStyle = t.grid;
+          cx.lineWidth = 1;
+          cx.beginPath();
+          cx.moveTo(plotLeft, 0.5);
+          cx.lineTo(width, 0.5);
+          cx.stroke();
+
+          cx.font = `${t.fontSize}px ${t.fontFamily}`;
+          cx.fillStyle = t.muted;
+          cx.textAlign = "center";
+          cx.textBaseline = "top";
+          for (const tick of ticks) {
+            const x = plotLeft + ((tick.value - x0) / (x1 - x0)) * plotWidthAxis;
+            const w = cx.measureText(tick.label).width;
+            const labelX = Math.max(plotLeft + w / 2, Math.min(width - w / 2 - 2, x));
+            cx.beginPath();
+            cx.moveTo(Math.round(x) + 0.5, 0);
+            cx.lineTo(Math.round(x) + 0.5, 4);
+            cx.stroke();
+            cx.fillText(tick.label, labelX, 7);
+          }
+}

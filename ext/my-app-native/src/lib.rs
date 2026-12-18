@@ -3,8 +3,11 @@
 //! generated from these types into `.nsh/types/my-app-native.d.ts`.
 
 use nsh_base::theme;
-use nsh_core::file_dialog::OpenDialog;
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
+
+mod wave;
+pub use wave::WaveFile;
 
 /// What the nshm exports to TSX, imported from `my-app-native`.
 #[native_module("my-app-native")]
@@ -13,6 +16,7 @@ fn native(registry: &mut Registry) {
         .register::<Badge>()
         .module::<Format>()
         .module::<WaveFiles>()
+        .class::<WaveFile>()
         .class::<Counter>();
 }
 
@@ -79,6 +83,31 @@ impl WaveFiles {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Opens the native file picker for CSV waveform files and resolves with their paths, or null.
+    pub async fn pick_csv_files() -> Result<Option<Vec<String>>, String> {
+        let dialog = OpenDialog::files()
+            .multiple(true)
+            .filter(FileFilter::new("CSV 波形文件", ["csv"]))
+            .button_label("选择波形文件");
+        match pick_paths(dialog).await {
+            Ok(Some(paths)) => Ok(Some(
+                paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect(),
+            )),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Streams a CSV waveform into a precomputed `.wfm` intermediate file off the UI thread.
+    pub async fn convert_csv(source_path: String, dest_path: String) -> Result<Vec<f64>, String> {
+        blocking(move || wave::convert_csv_file(&source_path, &dest_path))
+            .await
+            .map_err(|error| error.to_string())?
     }
 
     /// Opens the native folder picker and resolves with the selected path, or null.

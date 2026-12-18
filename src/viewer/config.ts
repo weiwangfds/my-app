@@ -1,0 +1,45 @@
+import { CHANNELS } from "../scopeData";
+
+export const buttonStyle = {
+  minWidth: 34,
+  paddingLeft: 12,
+  paddingRight: 12,
+  paddingTop: 6,
+  paddingBottom: 6,
+  borderRadius: 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
+export const segmentedStyle = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 2,
+  padding: 3,
+  borderRadius: 10,
+  borderWidth: 1,
+  borderColor: "rgba(127,127,127,0.14)",
+  backgroundColor: "rgba(127,127,127,0.07)",
+};
+
+export const segmentButtonStyle = {
+  minWidth: 36,
+  paddingLeft: 11,
+  paddingRight: 11,
+  paddingTop: 5,
+  paddingBottom: 5,
+  borderRadius: 7,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
+export const CHANNEL_IDS = CHANNELS.map((_, index) => index);
+export const CHANNEL_NAMES_KEY = "channel-names";
+export const AUTO_RANGE_KEY = "auto-range";
+
+export const LANE_TRANSITION = {
+  duration: 220,
+  create: { type: "easeOut" as const, property: "opacity" as const, duration: 180 },
+  update: { type: "easeInEaseOut" as const, duration: 220 },
+  delete: { type: "easeIn" as const, property: "opacity" as const, duration: 140 },
+};
