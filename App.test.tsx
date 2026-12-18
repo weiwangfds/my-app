@@ -168,6 +168,9 @@ test("channels can be merged and split again", async () => {
   expect(app.accessibility("id:lane-label-1")?.label).toContain("CH6");
   expect(app.texts()).toContain("CH0");
   expect(app.texts()).toContain("CH6");
+  expect(app.shows("id:y-max-1")).toBe(true);
+  expect(app.shows("id:y-max-1-6")).toBe(true);
+  expect(app.shows("id:y-min-1-6")).toBe(true);
 
   await app.press("id:channel-toggle-6");
   expect(app.shows("id:channel-label-6")).toBe(false);
