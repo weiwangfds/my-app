@@ -1,7 +1,7 @@
 import { expect, open, test, type App } from "nsh/test";
 
-const openScope = async (storage?: Record<string, string>) => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1080, height: 800, storage });
+const openScope = async (storage?: Record<string, string>, height = 800) => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1080, height, storage });
   await app.waitFor("id:scope-chart", { timeout: 20_000 });
   return app;
 };
@@ -46,7 +46,7 @@ test("loads offline act.csv waveforms in stacked lanes with labels on the left",
   expect(app.shows("id:y-max-1")).toBe(true);
   expect(app.shows("id:y-min-1")).toBe(true);
   expect(app.shows("id:y-max-7")).toBe(true);
-  expect(app.texts()).toContain("0.637");
+  expect(app.texts()).toContain("0.958");
   expect(app.texts()).toContain("-0.626");
   expect(viewRange(app)).toBe("视图 0.00 µs – 10.00 µs");
 });
@@ -88,7 +88,7 @@ test("hidden channels in the legend turn gray", async () => {
   expect(app.shows("id:channel-label-0")).toBe(false);
 });
 
-test("channel names can be edited and persist", async () => {
+test("channel names save automatically while editing and persist", async () => {
   const app = await openScope();
   expect(app.texts()).toContain("信号 0");
 
@@ -97,14 +97,35 @@ test("channel names can be edited and persist", async () => {
   expect(app.value("id:channel-name-input")).toBe("信号 0");
   await app.clear("id:channel-name-input");
   await app.type("id:channel-name-input", "母线电压");
-  await app.press("id:channel-name-save");
-  expect(app.shows("id:channel-name-editor")).toBe(false);
-  expect(app.texts()).toContain("母线电压");
+  // No explicit save: the name is persisted as it is typed.
+  await app.waitUntil(() => app.texts().includes("母线电压"));
   await app.waitUntil(() => (app.storage()["channel-names"] ?? "").includes("母线电压"));
+  expect(app.shows("id:channel-name-editor")).toBe(true);
+  expect(app.accessibility("id:channel-name-0")?.label).toBe("重命名 母线电压");
+  expect(app.layout("id:channel-name-label-0")?.clipped).toBe(false);
 
   const reopened = await openScope(app.storage());
   await reopened.waitUntil(() => reopened.texts().includes("母线电压"));
   expect(reopened.texts()).toContain("母线电压");
+
+  await reopened.press("id:channel-name-0");
+  expect(reopened.value("id:channel-name-input")).toBe("母线电压");
+  await reopened.press("id:channel-name-save");
+  expect(reopened.shows("id:channel-name-editor")).toBe(false);
+});
+
+test("cancelling a rename restores the previous saved name", async () => {
+  const app = await openScope();
+  await app.press("id:channel-name-1");
+  await app.clear("id:channel-name-input");
+  await app.type("id:channel-name-input", "临时名称");
+  await app.waitUntil(() => (app.storage()["channel-names"] ?? "").includes("临时名称"));
+
+  await app.press("id:channel-name-cancel");
+  expect(app.shows("id:channel-name-editor")).toBe(false);
+  expect(app.texts()).toContain("信号 1");
+  expect(app.texts()).not.toContain("临时名称");
+  await app.waitUntil(() => !(app.storage()["channel-names"] ?? "").includes("临时名称"));
 });
 
 test("visible merge entry merges selected channels", async () => {
@@ -169,8 +190,11 @@ test("channels can be merged and split again", async () => {
   expect(app.texts()).toContain("CH0");
   expect(app.texts()).toContain("CH6");
   expect(app.shows("id:y-max-1")).toBe(true);
+  expect(app.shows("id:y-min-1")).toBe(true);
+  expect(app.shows("id:y-max-1-1")).toBe(true);
   expect(app.shows("id:y-max-1-6")).toBe(true);
-  expect(app.shows("id:y-min-1-6")).toBe(true);
+  expect(app.shows("id:y-max-2")).toBe(false);
+  expect(app.texts().filter((t) => t === "0.958").length).toBe(1);
 
   await app.press("id:channel-toggle-6");
   expect(app.shows("id:channel-label-6")).toBe(false);
@@ -182,6 +206,30 @@ test("channels can be merged and split again", async () => {
   expect(app.shows("id:lane-label-7")).toBe(false);
   expect(app.shows("id:channel-label-0")).toBe(true);
   expect(app.shows("id:channel-label-6")).toBe(false);
+});
+
+test("merged lanes give each channel its own band and voltage range", async () => {
+  const app = await openScope();
+  const count = (text: string) => app.texts().filter((t) => t === text).length;
+
+  await app.press("id:channel-merge");
+  await app.press("id:channel-toggle-2");
+  await app.press("id:channel-toggle-3");
+  await app.press("id:merge-apply");
+  expect(app.accessibility("id:lane-label-3")?.label).toBe("CH2 + CH3");
+
+  // CH2: -0.150 ~ 0.929, CH3: -0.132 ~ 0.655, each in its own band and range.
+  expect(app.shows("id:y-max-3")).toBe(true);
+  expect(app.shows("id:y-min-3")).toBe(true);
+  expect(app.shows("id:y-max-3-3")).toBe(true);
+  expect(app.shows("id:y-min-3-3")).toBe(true);
+  expect(count("0.929")).toBe(1);
+  expect(count("-0.150")).toBe(1);
+  expect(count("0.655")).toBe(1);
+  expect(count("-0.132")).toBe(1);
+  // The five remaining separate lanes keep the unified global range.
+  expect(count("0.958")).toBe(5);
+  expect(count("-0.626")).toBe(5);
 });
 
 test("legend right-click merges arbitrary channels and splits them again", async () => {
@@ -250,15 +298,65 @@ test("channel lane height can be adjusted by dragging the lane boundary", async 
   expect(app.shows("id:y-max-2")).toBe(true);
 });
 
+test("many channels keep a readable height and scroll in a short window", async () => {
+  const app = await openScope(undefined, 420);
+  const first = app.layout("id:lane-label-1");
+  const lastBefore = app.layout("id:lane-label-7");
+  expect((first?.height ?? 0) >= 48).toBe(true);
+  expect(lastBefore?.clipped).toBe(true);
+
+  await app.scroll("id:lanes-viewport", 100);
+  const lastAfter = app.layout("id:lane-label-7");
+  expect(lastAfter?.clipped).toBe(false);
+  expect((lastAfter?.y ?? 0) < (lastBefore?.y ?? 0)).toBe(true);
+});
+
+test("channel voltage axes share the global range and stay fixed while zooming", async () => {
+  const app = await openScope();
+  const count = (text: string) => app.texts().filter((t) => t === text).length;
+  expect(count("0.958")).toBe(7);
+  expect(count("-0.626")).toBe(7);
+
+  await app.wheel("id:scope-plot", { y: -60 });
+  expect(viewRange(app)).not.toBe("视图 0.00 µs – 10.00 µs");
+  expect(count("0.958")).toBe(7);
+  expect(count("-0.626")).toBe(7);
+
+  await app.press("id:mode-merged");
+  expect(count("0.958")).toBe(1);
+  expect(count("-0.626")).toBe(1);
+});
+
+test("AUTO setting enables per-channel auto voltage ranges and persists", async () => {
+  const app = await openScope();
+  const count = (target: App, text: string) => target.texts().filter((t) => t === text).length;
+  expect(count(app, "0.958")).toBe(7);
+  expect(count(app, "0.637")).toBe(0);
+
+  await app.press("id:auto-range");
+  expect(count(app, "0.637")).toBe(1); // CH0 own max
+  expect(count(app, "-0.626")).toBe(1); // CH0 own min
+  expect(count(app, "0.958")).toBe(1); // CH1 own max
+  expect(count(app, "-0.152")).toBe(1); // CH1 own min
+  await app.waitUntil(() => app.storage()["auto-range"] === "1");
+
+  const reopened = await openScope(app.storage());
+  await reopened.waitUntil(() => count(reopened, "0.637") === 1);
+  expect(count(reopened, "0.958")).toBe(1);
+
+  await reopened.press("id:auto-range");
+  expect(count(reopened, "0.958")).toBe(7);
+  expect(count(reopened, "0.637")).toBe(0);
+  await reopened.waitUntil(() => reopened.storage()["auto-range"] === "0");
+});
+
 test("mouse wheel zooms, dragging pans, and reset returns to the full view", async () => {
   const app = await openScope();
-  const yBefore = readouts(app);
   expect(viewRange(app)).toBe("视图 0.00 µs – 10.00 µs");
 
   await app.wheel("id:scope-plot", { y: -60 });
   const zoomed = viewRange(app);
   expect(zoomed).not.toBe("视图 0.00 µs – 10.00 µs");
-  expect(readouts(app)).not.toEqual(yBefore);
 
   await app.drag("id:scope-plot", { x: 120, y: 0 });
   const panned = viewRange(app);
@@ -401,20 +499,20 @@ test("measurement cursor lines can be dragged", async () => {
 test("hovering shows only the channel under the pointer with interpolated voltage", async () => {
   const app = await openScope();
 
-  // The middle of the 4-lane plot has no waveform under the pointer.
+  // Show one channel, whose waveform at the middle time stays away from the plot center.
+  await onlyChannel(app, 0);
   await app.hover("id:scope-plot");
   expect(plotLabel(app)).not.toContain("t = ");
 
-  // Show one channel, then drag vertically (no horizontal pan) onto its trace at the middle time.
-  await onlyChannel(app, 0);
+  // Then drag vertically (no horizontal pan) onto its trace at the middle time.
   const layout = app.layout("id:scope-plot");
   expect(layout).not.toBeNull();
   const height = layout ? layout.height : 0;
   expect(height).toBeGreaterThan(0);
   const readout = readouts(app)[0];
   const value = Number(readout);
-  const min = -0.6264;
-  const max = 0.6369;
+  const min = -0.626408;
+  const max = 0.95799;
   const rawSpan = max - min;
   const y0 = min - rawSpan * 0.08;
   const y1 = max + rawSpan * 0.08;

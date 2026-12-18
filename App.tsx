@@ -26,6 +26,7 @@ const buttonStyle = {
 
 const CHANNEL_IDS = CHANNELS.map((_, index) => index);
 const CHANNEL_NAMES_KEY = "channel-names";
+const AUTO_RANGE_KEY = "auto-range";
 
 const activeWeightSum = (gs: number[][], hs: number[], flags: boolean[]) => {
   let sum = 0;
@@ -49,9 +50,20 @@ function App() {
   const channelNames = signal<string[]>(CHANNELS.map((channel) => channel.name));
   const editingChannel = signal<number | null>(null);
   const draftName = signal("");
+  const nameBeforeEdit = signal("");
+  const autoRange = signal(false);
 
   effect(() => {
     ensureLoaded();
+  });
+
+  effect(() => {
+    void Storage.getItem(AUTO_RANGE_KEY)
+      .then((raw) => {
+        if (raw === "1") autoRange.set(true);
+        else if (raw === "0") autoRange.set(false);
+      })
+      .catch(() => {});
   });
 
   effect(() => {
@@ -155,24 +167,50 @@ function App() {
     fitUnits.set(activeWeightSum([flat], nextHeights, visibleChannels()));
   };
 
+  const persistChannelNames = (names: string[]) => {
+    void Storage.setItem(CHANNEL_NAMES_KEY, JSON.stringify(names)).catch(() => {});
+  };
+
+  const setChannelName = (index: number, name: string) => {
+    if ((channelNames()[index] ?? CHANNELS[index].name) === name) return;
+    const next = channelNames().slice();
+    next[index] = name;
+    channelNames.set(next);
+    persistChannelNames(next);
+  };
+
   const startRenameChannel = (index: number) => {
+    const current = channelNames()[index] ?? CHANNELS[index].name;
     editingChannel.set(index);
-    draftName.set(channelNames()[index] ?? CHANNELS[index].name);
+    draftName.set(current);
+    nameBeforeEdit.set(current);
+  };
+
+  const changeChannelName = (value: string) => {
+    draftName.set(value);
+    const index = editingChannel();
+    if (index === null) return;
+    const name = value.trim();
+    if (name) setChannelName(index, name);
   };
 
   const commitRenameChannel = () => {
     const index = editingChannel();
     if (index === null) return;
-    const name = draftName().trim() || CHANNELS[index].name;
-    const next = channelNames().slice();
-    next[index] = name;
-    channelNames.set(next);
+    setChannelName(index, draftName().trim() || CHANNELS[index].name);
     editingChannel.set(null);
-    void Storage.setItem(CHANNEL_NAMES_KEY, JSON.stringify(next)).catch(() => {});
   };
 
   const cancelRenameChannel = () => {
+    const index = editingChannel();
+    if (index !== null) setChannelName(index, nameBeforeEdit() || CHANNELS[index].name);
     editingChannel.set(null);
+  };
+
+  const toggleAutoRange = () => {
+    const next = !autoRange();
+    autoRange.set(next);
+    void Storage.setItem(AUTO_RANGE_KEY, next ? "1" : "0").catch(() => {});
   };
 
   const toggleMergeMode = () => {
@@ -301,6 +339,31 @@ function App() {
               >
                 <Text style={{ fontSize: 13, fontWeight: "600", color: allMerged() ? "#ffffff" : undefined }}>
                   合并
+                </Text>
+              </View>
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>量程</Text>
+              <View
+                role="button"
+                testID="auto-range"
+                accessibilityLabel={autoRange() ? "关闭自动量程" : "开启自动量程"}
+                accessibilityState={{ selected: autoRange() }}
+                onPress={toggleAutoRange}
+                style={{
+                  ...buttonStyle,
+                  cursor: "pointer",
+                  transitionProperty: "all",
+                  transitionDuration: 140,
+                  transitionTimingFunction: "ease-out",
+                  backgroundColor: autoRange() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                }}
+                hoverStyle={{ opacity: 0.88 }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: "700", color: autoRange() ? "#ffffff" : undefined }}>
+                  AUTO
                 </Text>
               </View>
             </View>
@@ -578,7 +641,7 @@ function App() {
               autoFocus
               selectTextOnFocus
               maxLength={24}
-              onChange={(e) => draftName.set(e.value)}
+              onChange={(e) => changeChannelName(e.value)}
               onSubmit={() => commitRenameChannel()}
               style={{
                 width: 180,
@@ -592,10 +655,13 @@ function App() {
                 backgroundColor: "rgba(127,127,127,0.08)",
               }}
             />
+            <Text testID="channel-name-autosave" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              已自动保存
+            </Text>
             <View
               role="button"
               testID="channel-name-save"
-              accessibilityLabel="保存通道名称"
+              accessibilityLabel="完成重命名"
               onPress={commitRenameChannel}
               style={{
                 paddingLeft: 10,
@@ -612,7 +678,7 @@ function App() {
               hoverStyle={{ opacity: 0.88 }}
               activeStyle={{ transform: "scale(0.97)" }}
             >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>保存</Text>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>完成</Text>
             </View>
             <View
               role="button"
@@ -657,6 +723,7 @@ function App() {
             channelNames={channelNames}
             view={view}
             measurement={measurement}
+            autoRange={autoRange}
           />
         </If>
       </View>
