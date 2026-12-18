@@ -1,0 +1,18 @@
+{
+  "name": "my-app",
+  "id": "com.example.myapp",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "my-app-native": {
+      "path": "ext/my-app-native"
+    },
+    "nsh-o11y": "^0.4.1"
+  },
+  "capabilities": {
+    "fs": {
+      "read": ["${homeDir}/Downloads"]
+    },
+    "windows": true
+  }
+}

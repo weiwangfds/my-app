@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "my-app-native",
+      "version": "0.1.0",
+      "path": "ext/my-app-native",
+      "module": "my-app-native"
+    },
+    {
+      "name": "nsh-o11y",
+      "version": "0.4.1",
+      "source": "crates.io",
+      "checksum": "sha256-ffa595ebb29f3f48b62bc9883b77e675dbff9b0cae968c9d5be6bdf5091323f7",
+      "dir": "nsh-o11y/0.4.1",
+      "module": "nsh-o11y/native",
+      "exports": {
+        "nsh-o11y": "src/index.ts"
+      }
+    }
+  ]
+}

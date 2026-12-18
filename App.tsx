@@ -1,0 +1,671 @@
+import { computed, effect, mount, signal, Storage, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { Menu, type MenuItem } from "nsh/desktop";
+import { Window } from "nsh/desktop";
+import { ScopeChart } from "./ScopeChart";
+import {
+  CHANNELS,
+  emptyMeasureState,
+  ensureLoaded,
+  formatTimeValue,
+  loadError,
+  meta,
+  type MeasureState,
+} from "./scopeData";
+
+const buttonStyle = {
+  minWidth: 30,
+  paddingLeft: 10,
+  paddingRight: 10,
+  paddingTop: 6,
+  paddingBottom: 6,
+  borderRadius: 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
+const CHANNEL_IDS = CHANNELS.map((_, index) => index);
+const CHANNEL_NAMES_KEY = "channel-names";
+
+const activeWeightSum = (gs: number[][], hs: number[], flags: boolean[]) => {
+  let sum = 0;
+  for (let gi = 0; gi < gs.length; gi++) {
+    if (!gs[gi].some((channel) => flags[channel])) continue;
+    const w = hs[gi];
+    sum += Number.isFinite(w) && w > 0 ? w : 1;
+  }
+  return sum > 0 ? sum : 1;
+};
+
+function App() {
+  const groups = signal<number[][]>(CHANNEL_IDS.map((index) => [index]));
+  const heights = signal<number[]>(CHANNEL_IDS.map(() => 1));
+  const fitUnits = signal<number>(CHANNELS.length);
+  const view = signal<[number, number] | null>(null);
+  const measurement = signal<MeasureState>(emptyMeasureState());
+  const visibleChannels = signal<boolean[]>(CHANNELS.map(() => true));
+  const mergeMode = signal(false);
+  const mergeSelection = signal<number[]>([]);
+  const channelNames = signal<string[]>(CHANNELS.map((channel) => channel.name));
+  const editingChannel = signal<number | null>(null);
+  const draftName = signal("");
+
+  effect(() => {
+    ensureLoaded();
+  });
+
+  effect(() => {
+    void Storage.getItem(CHANNEL_NAMES_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (!Array.isArray(parsed)) return;
+        channelNames.update((names) =>
+          names.map((name, index) => {
+            const saved = parsed[index];
+            return typeof saved === "string" && saved.trim() ? saved : name;
+          }),
+        );
+      })
+      .catch(() => {});
+  });
+
+  const datasetInfo = computed(() => {
+    const m = meta();
+    if (!m) return "正在加载离线数据…";
+    return `离线数据 act.csv · ${m.rows} 点 · ${m.channels} 通道 · ${formatTimeValue(m.span, m.span)}`;
+  });
+
+  const allSeparate = computed(() => groups().every((group) => group.length <= 1));
+  const allMerged = computed(() => groups().length <= 1);
+  const mergeGroupCount = computed(() => {
+    const selection = mergeSelection();
+    return groups().filter((group) => group.some((channel) => selection.includes(channel))).length;
+  });
+
+  const toggleChannel = (index: number) => {
+    visibleChannels.update((flags) => flags.map((on, i) => (i === index ? !on : on)));
+    fitUnits.set(activeWeightSum(groups(), heights(), visibleChannels()));
+  };
+
+  const mergeChannels = (a: number, b: number) => {
+    const next = groups().map((group) => group.slice());
+    const ga = next.findIndex((group) => group.includes(a));
+    const gb = next.findIndex((group) => group.includes(b));
+    if (ga < 0 || gb < 0 || ga === gb) return;
+    const target = Math.min(ga, gb);
+    const other = Math.max(ga, gb);
+    next[target] = [...next[target], ...next[other]].sort((x, y) => x - y);
+    next.splice(other, 1);
+    const nextHeights = heights().slice();
+    nextHeights[target] = (nextHeights[target] ?? 1) + (nextHeights[other] ?? 1);
+    nextHeights.splice(other, 1);
+    groups.set(next);
+    heights.set(nextHeights);
+    fitUnits.set(activeWeightSum(next, nextHeights, visibleChannels()));
+  };
+
+  const splitChannel = (channel: number) => {
+    const next = groups().map((group) => group.slice());
+    const gi = next.findIndex((group) => group.includes(channel));
+    if (gi < 0 || next[gi].length <= 1) return;
+    const count = next[gi].length;
+    const totalWeight = heights()[gi] ?? 1;
+    next[gi] = next[gi].filter((c) => c !== channel);
+    next.splice(gi + 1, 0, [channel]);
+    const nextHeights = heights().slice();
+    nextHeights[gi] = (totalWeight * (count - 1)) / count;
+    nextHeights.splice(gi + 1, 0, totalWeight / count);
+    groups.set(next);
+    heights.set(nextHeights);
+    fitUnits.set(activeWeightSum(next, nextHeights, visibleChannels()));
+  };
+
+  const separateAll = () => {
+    const gs = groups();
+    const hs = heights();
+    const flatGroups: number[][] = [];
+    const flatHeights: number[] = [];
+    for (let gi = 0; gi < gs.length; gi++) {
+      const group = gs[gi];
+      const w = (hs[gi] ?? 1) / Math.max(1, group.length);
+      for (const channel of group) {
+        flatGroups.push([channel]);
+        flatHeights.push(w);
+      }
+    }
+    if (!flatGroups.length) return;
+    groups.set(flatGroups);
+    heights.set(flatHeights);
+    fitUnits.set(activeWeightSum(flatGroups, flatHeights, visibleChannels()));
+  };
+
+  const mergeAll = () => {
+    const flat = groups().flat();
+    if (!flat.length) return;
+    const totalWeight = heights().reduce((a, b) => a + (Number.isFinite(b) && b > 0 ? b : 1), 0);
+    const nextHeights = [Math.max(1, totalWeight)];
+    groups.set([flat]);
+    heights.set(nextHeights);
+    fitUnits.set(activeWeightSum([flat], nextHeights, visibleChannels()));
+  };
+
+  const startRenameChannel = (index: number) => {
+    editingChannel.set(index);
+    draftName.set(channelNames()[index] ?? CHANNELS[index].name);
+  };
+
+  const commitRenameChannel = () => {
+    const index = editingChannel();
+    if (index === null) return;
+    const name = draftName().trim() || CHANNELS[index].name;
+    const next = channelNames().slice();
+    next[index] = name;
+    channelNames.set(next);
+    editingChannel.set(null);
+    void Storage.setItem(CHANNEL_NAMES_KEY, JSON.stringify(next)).catch(() => {});
+  };
+
+  const cancelRenameChannel = () => {
+    editingChannel.set(null);
+  };
+
+  const toggleMergeMode = () => {
+    if (mergeMode()) {
+      cancelMerge();
+      return;
+    }
+    mergeMode.set(true);
+    mergeSelection.set([]);
+  };
+
+  const cancelMerge = () => {
+    mergeMode.set(false);
+    mergeSelection.set([]);
+  };
+
+  const toggleMergeChannel = (index: number) => {
+    const group = groups().find((members) => members.includes(index)) ?? [index];
+    mergeSelection.update((selection) => {
+      if (group.every((channel) => selection.includes(channel))) {
+        return selection.filter((channel) => !group.includes(channel));
+      }
+      const next = new Set(selection);
+      for (const channel of group) next.add(channel);
+      return [...next].sort((a, b) => a - b);
+    });
+  };
+
+  const mergeSelected = () => {
+    const selection = mergeSelection();
+    if (selection.length < 2) return;
+    const current = groups();
+    const currentHeights = heights();
+    const selectedGroups: number[] = [];
+    for (let i = 0; i < current.length; i++) {
+      if (current[i].some((channel) => selection.includes(channel))) selectedGroups.push(i);
+    }
+    if (selectedGroups.length < 2) return;
+    const target = selectedGroups[0];
+    const combinedChannels = selectedGroups.flatMap((gi) => current[gi]).sort((a, b) => a - b);
+    const combinedWeight = selectedGroups.reduce((sum, gi) => {
+      const w = currentHeights[gi];
+      return sum + (Number.isFinite(w) && w > 0 ? w : 1);
+    }, 0);
+    const nextGroups: number[][] = [];
+    const nextHeights: number[] = [];
+    for (let i = 0; i < current.length; i++) {
+      if (i === target) {
+        nextGroups.push(combinedChannels);
+        nextHeights.push(combinedWeight);
+      } else if (!selectedGroups.includes(i)) {
+        nextGroups.push(current[i].slice());
+        nextHeights.push(currentHeights[i] ?? 1);
+      }
+    }
+    groups.set(nextGroups);
+    heights.set(nextHeights);
+    fitUnits.set(activeWeightSum(nextGroups, nextHeights, visibleChannels()));
+    cancelMerge();
+  };
+
+  const openChannelMenu = (index: number, at: { x: number; y: number }) => {
+    const current = groups();
+    const group = current.find((g) => g.includes(index)) ?? [];
+    const items: MenuItem[] = [];
+    for (let j = 0; j < CHANNELS.length; j++) {
+      if (j === index || group.includes(j)) continue;
+      items.push({ label: `与 ${CHANNELS[j].label} 合并`, onSelect: () => mergeChannels(index, j) });
+    }
+    if (group.length > 1) {
+      if (items.length) items.push({ type: "separator" });
+      items.push({ label: "取消合并", onSelect: () => splitChannel(index) });
+    }
+    if (items.length) void Menu.popup(items, at).catch(() => {});
+  };
+
+  return (
+    <View style={{ flex: 1 }} class="bg-background">
+      <View style={{ flex: 1, flexDirection: "column", padding: 14, gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+            <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700" }}>示波器波形</Text>
+            <Text testID="dataset-info" class="text-muted-foreground" style={{ fontSize: 12 }}>
+              {datasetInfo()}
+            </Text>
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>显示</Text>
+              <View
+                role="button"
+                testID="mode-separate"
+                accessibilityLabel="全部分开显示"
+                onPress={separateAll}
+                style={{
+                  ...buttonStyle,
+                  cursor: "pointer",
+                  transitionProperty: "all",
+                  transitionDuration: 140,
+                  transitionTimingFunction: "ease-out",
+                  backgroundColor: allSeparate() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                }}
+                hoverStyle={{ opacity: 0.88 }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: "600", color: allSeparate() ? "#ffffff" : undefined }}>
+                  分开
+                </Text>
+              </View>
+              <View
+                role="button"
+                testID="mode-merged"
+                accessibilityLabel="全部合并显示"
+                onPress={mergeAll}
+                style={{
+                  ...buttonStyle,
+                  cursor: "pointer",
+                  transitionProperty: "all",
+                  transitionDuration: 140,
+                  transitionTimingFunction: "ease-out",
+                  backgroundColor: allMerged() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                }}
+                hoverStyle={{ opacity: 0.88 }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: "600", color: allMerged() ? "#ffffff" : undefined }}>
+                  合并
+                </Text>
+              </View>
+            </View>
+
+            <View
+              role="button"
+              testID="view-reset"
+              accessibilityLabel="重置视图"
+              onPress={() => {
+                view.set(null);
+                measurement.set(emptyMeasureState());
+              }}
+              style={{
+                ...buttonStyle,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                backgroundColor: "rgba(127,127,127,0.18)",
+              }}
+              hoverStyle={{ opacity: 0.88 }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>重置</Text>
+            </View>
+          </View>
+        </View>
+
+        <View testID="channel-legend" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>通道</Text>
+          <Each of={CHANNEL_IDS}>
+            {(index) => {
+              const idx = index();
+              const ch = CHANNELS[idx];
+              const selectedForMerge = () => mergeMode() && mergeSelection().includes(idx);
+              return (
+                <View
+                  testID={`channel-legend-item-${idx}`}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 2 }}
+                >
+                  <View
+                    role="button"
+                    testID={`channel-toggle-${idx}`}
+                    accessibilityLabel={
+                      mergeMode()
+                        ? `${ch.label} ${mergeSelection().includes(idx) ? "取消选择" : "选择合并"}`
+                        : `${ch.label} ${visibleChannels()[idx] ? "隐藏" : "显示"}`
+                    }
+                    accessibilityState={{
+                      selected: mergeMode() ? mergeSelection().includes(idx) : visibleChannels()[idx],
+                    }}
+                    onPress={() => {
+                      if (mergeMode()) toggleMergeChannel(idx);
+                      else toggleChannel(idx);
+                    }}
+                    onContextMenu={(e) => openChannelMenu(idx, e.pagePosition)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      cursor: "pointer",
+                      transitionProperty: "all",
+                      transitionDuration: 150,
+                      transitionTimingFunction: "ease-out",
+                      borderColor: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.45)",
+                      backgroundColor: selectedForMerge()
+                        ? "rgba(59,130,246,0.18)"
+                        : visibleChannels()[idx]
+                          ? "rgba(127,127,127,0.12)"
+                          : "rgba(127,127,127,0.06)",
+                      opacity: 1,
+                    }}
+                    hoverStyle={{ transform: "scale(1.03)" }}
+                    activeStyle={{ transform: "scale(0.97)" }}
+                  >
+                    <View
+                      style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: 5,
+                        backgroundColor: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.55)",
+                      }}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "600",
+                        color: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.85)",
+                      }}
+                    >
+                      {ch.label}
+                    </Text>
+                  </View>
+                  <View
+                    role="button"
+                    testID={`channel-name-${idx}`}
+                    accessibilityLabel={`重命名 ${channelNames()[idx] ?? ch.name}`}
+                    onPress={() => startRenameChannel(idx)}
+                    style={{
+                      paddingLeft: 5,
+                      paddingRight: 5,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                      borderRadius: 5,
+                      cursor: "pointer",
+                      transitionProperty: "all",
+                      transitionDuration: 140,
+                      transitionTimingFunction: "ease-out",
+                      backgroundColor: editingChannel() === idx ? "rgba(59,130,246,0.14)" : "transparent",
+                    }}
+                    hoverStyle={{ backgroundColor: "rgba(127,127,127,0.12)" }}
+                    activeStyle={{ backgroundColor: "rgba(127,127,127,0.18)" }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: visibleChannels()[idx] ? "rgba(127,127,127,0.95)" : "rgba(127,127,127,0.55)",
+                      }}
+                    >
+                      {channelNames()[idx] ?? ch.name}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+          <View
+            role="button"
+            testID="channel-merge"
+            accessibilityLabel={mergeMode() ? "退出合并模式" : "合并通道"}
+            accessibilityState={{ selected: mergeMode() }}
+            onPress={toggleMergeMode}
+            style={{
+              paddingLeft: 8,
+              paddingRight: 8,
+              paddingTop: 4,
+              paddingBottom: 4,
+              borderRadius: 6,
+              borderWidth: 1,
+              cursor: "pointer",
+              transitionProperty: "all",
+              transitionDuration: 150,
+              transitionTimingFunction: "ease-out",
+              borderColor: mergeMode() ? "#3b82f6" : "rgba(127,127,127,0.4)",
+              backgroundColor: mergeMode() ? "rgba(59,130,246,0.16)" : "rgba(127,127,127,0.08)",
+            }}
+            hoverStyle={{ transform: "scale(1.03)" }}
+            activeStyle={{ transform: "scale(0.97)" }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "600",
+                color: mergeMode() ? "#3b82f6" : undefined,
+              }}
+            >
+              {mergeMode() ? "退出合并" : "合并通道…"}
+            </Text>
+          </View>
+          <If when={mergeMode()}>
+            <Text testID="merge-hint" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              点选要合并的通道
+            </Text>
+            <If when={mergeSelection().length > 0}>
+              <View
+                testID="merge-selected"
+                style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4 }}
+              >
+                <Text class="text-muted-foreground" style={{ fontSize: 11 }}>已选：</Text>
+                <Each of={mergeSelection()}>
+                  {(channel) => {
+                    const ci = channel();
+                    const selected = CHANNELS[ci];
+                    return (
+                      <View
+                        testID={`merge-selected-${ci}`}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 3,
+                          paddingLeft: 6,
+                          paddingRight: 6,
+                          paddingTop: 2,
+                          paddingBottom: 2,
+                          borderRadius: 4,
+                          borderWidth: 1,
+                          borderColor: selected.color,
+                          backgroundColor: "rgba(127,127,127,0.08)",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 4,
+                            backgroundColor: selected.color,
+                          }}
+                        />
+                        <Text style={{ fontSize: 11, fontWeight: "600", color: selected.color }}>
+                          {selected.label}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: "rgba(127,127,127,0.95)" }}>
+                          {channelNames()[ci] ?? selected.name}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
+            <View
+              role="button"
+              testID="merge-apply"
+              accessibilityLabel="合并所选通道"
+              accessibilityState={{ disabled: mergeGroupCount() < 2 }}
+              onPress={mergeSelected}
+              style={{
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 4,
+                paddingBottom: 4,
+                borderRadius: 6,
+                cursor: mergeGroupCount() < 2 ? "default" : "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                backgroundColor: mergeGroupCount() < 2 ? "rgba(127,127,127,0.18)" : "#3b82f6",
+              }}
+              hoverStyle={mergeGroupCount() < 2 ? undefined : { opacity: 0.88 }}
+              activeStyle={mergeGroupCount() < 2 ? undefined : { transform: "scale(0.97)" }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: "600",
+                  color: mergeGroupCount() < 2 ? "rgba(127,127,127,0.75)" : "#ffffff",
+                }}
+              >
+                {mergeGroupCount() >= 2 ? `合并所选 (${mergeSelection().length})` : "合并所选"}
+              </Text>
+            </View>
+          </If>
+        </View>
+
+        <If when={editingChannel() !== null}>
+          <View
+            testID="channel-name-editor"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 10,
+              paddingRight: 10,
+              paddingTop: 8,
+              paddingBottom: 8,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: "rgba(59,130,246,0.35)",
+              backgroundColor: "rgba(59,130,246,0.08)",
+            }}
+          >
+            <Text testID="channel-name-editor-label" class="text-muted-foreground" style={{ fontSize: 12 }}>
+              重命名 {CHANNELS[editingChannel() ?? 0].label}
+            </Text>
+            <Input
+              testID="channel-name-input"
+              class="text-foreground"
+              value={draftName()}
+              autoFocus
+              selectTextOnFocus
+              maxLength={24}
+              onChange={(e) => draftName.set(e.value)}
+              onSubmit={() => commitRenameChannel()}
+              style={{
+                width: 180,
+                height: 28,
+                paddingLeft: 8,
+                paddingRight: 8,
+                fontSize: 12,
+                borderRadius: 6,
+                borderWidth: 1,
+                borderColor: "rgba(127,127,127,0.45)",
+                backgroundColor: "rgba(127,127,127,0.08)",
+              }}
+            />
+            <View
+              role="button"
+              testID="channel-name-save"
+              accessibilityLabel="保存通道名称"
+              onPress={commitRenameChannel}
+              style={{
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 5,
+                paddingBottom: 5,
+                borderRadius: 6,
+                cursor: "pointer",
+                backgroundColor: "#3b82f6",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+              }}
+              hoverStyle={{ opacity: 0.88 }}
+              activeStyle={{ transform: "scale(0.97)" }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>保存</Text>
+            </View>
+            <View
+              role="button"
+              testID="channel-name-cancel"
+              accessibilityLabel="取消重命名"
+              onPress={cancelRenameChannel}
+              style={{
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 5,
+                paddingBottom: 5,
+                borderRadius: 6,
+                cursor: "pointer",
+                backgroundColor: "rgba(127,127,127,0.18)",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+              }}
+              hoverStyle={{ opacity: 0.82 }}
+              activeStyle={{ transform: "scale(0.97)" }}
+            >
+              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>取消</Text>
+            </View>
+          </View>
+        </If>
+
+        <If
+          when={meta()}
+          else={
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+              <Text testID="scope-loading" class="text-muted-foreground" style={{ fontSize: 13 }}>
+                {loadError() ? `加载失败：${loadError()}` : "正在加载离线数据…"}
+              </Text>
+            </View>
+          }
+        >
+          <ScopeChart
+            groups={groups}
+            heights={heights}
+            visibleChannels={visibleChannels}
+            fitUnits={fitUnits}
+            channelNames={channelNames}
+            view={view}
+            measurement={measurement}
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
+
+mount(() => (
+  <Window id="main" defaultSize={{ width: 1080, height: 820 }}>
+    {App}
+  </Window>
+));
