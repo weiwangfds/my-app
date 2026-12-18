@@ -646,6 +646,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (hit === "xLine") return "col-resize";
     if (hit === "yLine") return "row-resize";
     if (hit === "xArrow" || hit === "yArrow") return "move";
+    if (hoverInfo()) return "crosshair";
     return "grab";
   };
 
