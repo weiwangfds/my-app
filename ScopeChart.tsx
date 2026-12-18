@@ -20,7 +20,6 @@ const Y_AXIS = 52;
 const AXIS_HEIGHT = 28;
 const HIT_PIXELS = 10;
 const MIN_LANE_HEIGHT = 48;
-const MIN_CHANNEL_BAND_HEIGHT = 28;
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
 export interface ScopeChartProps {
@@ -56,7 +55,7 @@ interface HoverInfo {
   x1: number;
 }
 
-/** Offline oscilloscope: stacked lanes (merged lanes divide into per-channel bands), labels on the left, one shared time axis, wheel/pinch zoom, drag pan and per-channel hover readout. */
+/** Offline oscilloscope: stacked lanes (or merged overlay), labels on the left, one shared time axis, wheel/pinch zoom, drag pan and per-channel hover readout. */
 export function ScopeChart(props: ScopeChartProps) {
   const theme = computed(() => resolveTheme(undefined, "system-ui", 11));
   const cursorFrac = signal<{ fx: number; fy: number } | null>(null);
@@ -121,11 +120,11 @@ export function ScopeChart(props: ScopeChartProps) {
     const fit = props.fitUnits();
     if (!(vh > 0) || !(fit > 0)) return 0;
     let unit = vh / fit;
-    for (const entry of laneEntries()) {
-      if (!(entry.weight > 0)) continue;
-      const minHeight = Math.max(MIN_LANE_HEIGHT, entry.channels.length * MIN_CHANNEL_BAND_HEIGHT);
-      unit = Math.max(unit, minHeight / entry.weight);
+    let minWeight = Infinity;
+    for (const weight of laneWeights()) {
+      if (weight > 0 && weight < minWeight) minWeight = weight;
     }
+    if (Number.isFinite(minWeight)) unit = Math.max(unit, MIN_LANE_HEIGHT / minWeight);
     return unit;
   });
 
@@ -181,18 +180,17 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   // Default: separate lanes share the dataset's global min/max, kept fixed
-  // across views; a channel in a merged lane gets its own full-scale band.
-  // AUTO: each channel band fits the visible time window.
-  const channelRanges = computed<PlotRange[]>(() => {
+  // across views; a merged lane uses the combined max/min of its own channels
+  // as its total voltage range. AUTO: each lane fits the visible time window.
+  const laneRanges = computed<PlotRange[]>(() => {
     const m = meta();
-    if (!m) return [];
-    const out: PlotRange[] = new Array<PlotRange>(CHANNELS.length);
+    const ls = lanes();
+    const out: PlotRange[] = [];
+    if (!m) return out;
     if (props.autoRange()) {
       const [x0, x1] = currentRange();
       const len = store.length();
-      for (let channel = 0; channel < CHANNELS.length; channel++) {
-        let min = NaN;
-        let max = NaN;
+      const visibleExtent = (channel: number): [number, number] => {
         if (len > 0) {
           let i0 = store.lowerBound(x0);
           let i1 = store.upperBound(x1);
@@ -203,21 +201,24 @@ export function ScopeChart(props: ScopeChartProps) {
             i1 = Math.min(len, i0 + 1);
           }
           const extent = store.extent(channel, i0, i1);
-          if (Number.isFinite(extent[0]) && Number.isFinite(extent[1])) {
-            min = extent[0];
-            max = extent[1];
-          }
+          if (Number.isFinite(extent[0]) && Number.isFinite(extent[1])) return [extent[0], extent[1]];
         }
-        if (!Number.isFinite(min) || !Number.isFinite(max)) {
-          const r = m.ranges[channel];
-          min = r.min;
-          max = r.max;
+        const r = m.ranges[channel];
+        return [r.min, r.max];
+      };
+      for (const channels of ls) {
+        let min = Infinity;
+        let max = -Infinity;
+        for (const channel of channels) {
+          const [cmin, cmax] = visibleExtent(channel);
+          if (Number.isFinite(cmin) && cmin < min) min = cmin;
+          if (Number.isFinite(cmax) && cmax > max) max = cmax;
         }
         if (!Number.isFinite(min) || !Number.isFinite(max)) {
           min = 0;
           max = 1;
         }
-        out[channel] = makeRange(min, max);
+        out.push(makeRange(min, max));
       }
       return out;
     }
@@ -232,19 +233,20 @@ export function ScopeChart(props: ScopeChartProps) {
       globalMax = 1;
     }
     const globalRange = makeRange(globalMin, globalMax);
-    const merged = new Array<boolean>(CHANNELS.length).fill(false);
-    for (const channels of lanes()) {
-      if (channels.length <= 1) continue;
-      for (const channel of channels) merged[channel] = true;
-    }
-    for (let channel = 0; channel < CHANNELS.length; channel++) {
-      if (!merged[channel]) {
-        out[channel] = { ...globalRange };
+    for (const channels of ls) {
+      if (channels.length <= 1) {
+        out.push({ ...globalRange });
         continue;
       }
-      const r = m.ranges[channel];
-      if (Number.isFinite(r.min) && Number.isFinite(r.max)) out[channel] = makeRange(r.min, r.max);
-      else out[channel] = { ...globalRange };
+      let min = Infinity;
+      let max = -Infinity;
+      for (const channel of channels) {
+        const r = m.ranges[channel];
+        if (Number.isFinite(r.min) && r.min < min) min = r.min;
+        if (Number.isFinite(r.max) && r.max > max) max = r.max;
+      }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) out.push({ ...globalRange });
+      else out.push(makeRange(min, max));
     }
     return out;
   });
@@ -264,39 +266,20 @@ export function ScopeChart(props: ScopeChartProps) {
     const ls = lanes();
     const lane = channelLanes()[channel];
     if (lane < 0 || lane >= ls.length) return null;
-    const channels = ls[lane];
-    const range = channelRanges()[channel];
+    const range = laneRanges()[lane];
     if (!range) return null;
     const bounds = lanePixelBounds(lane);
     if (!(bounds.height > 0)) return null;
-    const count = Math.max(1, channels.length);
-    const bandHeight = bounds.height / count;
-    const subIndex = Math.max(0, channels.indexOf(channel));
-    const top = bounds.top + subIndex * bandHeight;
-    const many = count > 1;
-    const padY = Math.min(many ? 4 : 7, Math.max(1, bandHeight * (many ? 0.1 : 0.08)));
-    const traceHeight = Math.max(1, bandHeight - padY * 2);
-    return { top, height: bandHeight, padY, traceHeight, y0: range.y0, y1: range.y1 };
+    const padY = Math.min(7, bounds.height * 0.08);
+    const traceHeight = Math.max(1, bounds.height - padY * 2);
+    return { top: bounds.top, height: bounds.height, padY, traceHeight, y0: range.y0, y1: range.y1 };
   };
 
-  const channelRangeText = (channel: number, which: "min" | "max") => {
-    const r = channelRanges()[channel];
+  const laneRangeText = (lane: number, which: "min" | "max") => {
+    const r = laneRanges()[lane];
     if (!r) return "–";
     const v = which === "min" ? r.min : r.max;
     return Number.isFinite(v) ? v.toFixed(3) : "–";
-  };
-
-  const channelAtY = (y: number): number => {
-    const lane = laneAtY(y);
-    if (lane < 0) return -1;
-    const channels = lanes()[lane];
-    if (!channels || !channels.length) return -1;
-    if (channels.length <= 1) return channels[0];
-    const bounds = lanePixelBounds(lane);
-    if (!(bounds.height > 0)) return channels[0];
-    const bandHeight = bounds.height / channels.length;
-    const subIndex = Math.max(0, Math.min(channels.length - 1, Math.floor((y - bounds.top) / bandHeight)));
-    return channels[subIndex];
   };
 
   const updateCursor = (x: number, y: number) => {
@@ -391,8 +374,10 @@ export function ScopeChart(props: ScopeChartProps) {
     if (mode === "x") {
       line = { id: prev.nextId, label, mode, time, channel: -1, value: 0 };
     } else {
-      const channel = channelAtY(y);
-      if (channel < 0) return;
+      const lane = laneAtY(y);
+      const laneChannels = lane >= 0 ? lanes()[lane] : undefined;
+      if (!laneChannels || !laneChannels.length) return;
+      const channel = laneChannels[0];
       const value = yToVolt(channel, y, plotHeight);
       if (!Number.isFinite(value)) return;
       line = { id: prev.nextId, label, mode, time, channel, value };
@@ -569,21 +554,41 @@ export function ScopeChart(props: ScopeChartProps) {
     const m = meta();
     const len = store.length();
     if (!frac || !m || !len || !(plotWidth > 0) || !(plotHeight > 0)) return null;
-    if (!lanes().length) return null;
+    const ls = lanes();
+    if (!ls.length) return null;
     const y = frac.fy * plotHeight;
-    const channel = channelAtY(y);
-    if (channel < 0) return null;
-    const area = channelArea(channel);
-    if (!area) return null;
+    const lane = laneAtY(y);
+    if (lane < 0 || lane >= ls.length) return null;
+    const range = laneRanges()[lane];
+    if (!range) return null;
+    const bounds = lanePixelBounds(lane);
+    const top = bounds.top;
+    const laneHeight = bounds.height;
+    const padY = Math.min(7, laneHeight * 0.08);
+    const traceHeight = Math.max(1, laneHeight - padY * 2);
     const [x0, x1] = currentRange();
     const span = x1 - x0;
     if (!(span > 0)) return null;
     const time = x0 + frac.fx * span;
-    const value = sampleChannel(channel, time);
-    if (!Number.isFinite(value)) return null;
-    const waveYPx = area.top + area.padY + ((area.y1 - value) / (area.y1 - area.y0)) * area.traceHeight;
-    if (Math.abs(waveYPx - y) > HIT_PIXELS) return null;
-    return { channel, time, value, fx: frac.fx, fy: frac.fy, pyFrac: waveYPx / plotHeight, x0, x1 };
+    let bestChannel = -1;
+    let bestValue = NaN;
+    let bestDistance = Infinity;
+    let bestFrac = 0;
+    for (const channel of ls[lane]) {
+      const value = sampleChannel(channel, time);
+      if (!Number.isFinite(value)) continue;
+      const waveYPx = top + padY + ((range.y1 - value) / (range.y1 - range.y0)) * traceHeight;
+      const waveFrac = waveYPx / plotHeight;
+      const distance = Math.abs(waveFrac - frac.fy) * plotHeight;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestChannel = channel;
+        bestValue = value;
+        bestFrac = waveFrac;
+      }
+    }
+    if (bestChannel < 0 || bestDistance > HIT_PIXELS) return null;
+    return { channel: bestChannel, time, value: bestValue, fx: frac.fx, fy: frac.fy, pyFrac: bestFrac, x0, x1 };
   });
 
   const markerLabel = computed(() => {
@@ -722,17 +727,13 @@ export function ScopeChart(props: ScopeChartProps) {
     const hs = props.heights();
     const fromGroup = entries[laneIndex].groupIndex;
     const startWeight = hs[fromGroup];
-    const minHeight = Math.max(
-      MIN_LANE_HEIGHT,
-      entries[laneIndex].channels.length * MIN_CHANNEL_BAND_HEIGHT,
-    );
     resizeDrag = {
       laneIndex,
       fromGroup,
       startY: e.pageY,
       startWeight: Number.isFinite(startWeight) && startWeight > 0 ? startWeight : 1,
       unit,
-      minWeight: minHeight / unit,
+      minWeight: MIN_LANE_HEIGHT / unit,
     };
     draggingResize.set(laneIndex);
     return true;
@@ -972,42 +973,31 @@ export function ScopeChart(props: ScopeChartProps) {
           <Each of={laneEntries()} key={(entry) => `${entry.groupIndex}:${entry.channels.join(",")}`}>
             {(entry, laneIndex) => {
               const idx = laneIndex();
-              const channels = entry().channels;
               return (
-                <View style={{ height: laneHeightsPx()[idx] ?? 0, flexDirection: "column" }}>
-                  <Each of={channels}>
-                    {(channel, channelIndex) => {
-                      const ci = channel();
-                      const first = channelIndex() === 0;
-                      return (
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "flex-end",
-                            justifyContent: "space-between",
-                            paddingRight: 4,
-                            paddingTop: 1,
-                            paddingBottom: 1,
-                          }}
-                        >
-                          <Text
-                            testID={first ? `y-max-${idx + 1}` : `y-max-${idx + 1}-${ci}`}
-                            class="text-muted-foreground"
-                            style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
-                          >
-                            {channelRangeText(ci, "max")}
-                          </Text>
-                          <Text
-                            testID={first ? `y-min-${idx + 1}` : `y-min-${idx + 1}-${ci}`}
-                            class="text-muted-foreground"
-                            style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
-                          >
-                            {channelRangeText(ci, "min")}
-                          </Text>
-                        </View>
-                      );
-                    }}
-                  </Each>
+                <View
+                  style={{
+                    height: laneHeightsPx()[idx] ?? 0,
+                    alignItems: "flex-end",
+                    justifyContent: "space-between",
+                    paddingRight: 4,
+                    paddingTop: 1,
+                    paddingBottom: 1,
+                  }}
+                >
+                  <Text
+                    testID={`y-max-${idx + 1}`}
+                    class="text-muted-foreground"
+                    style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
+                  >
+                    {laneRangeText(idx, "max")}
+                  </Text>
+                  <Text
+                    testID={`y-min-${idx + 1}`}
+                    class="text-muted-foreground"
+                    style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
+                  >
+                    {laneRangeText(idx, "min")}
+                  </Text>
                 </View>
               );
             }}
@@ -1025,7 +1015,7 @@ export function ScopeChart(props: ScopeChartProps) {
               const m = meta();
               if (!m) return;
               const ls = lanes();
-              const ranges = channelRanges();
+              const ranges = laneRanges();
               const laneHs = laneHeightsPx();
               const [x0, x1] = currentRange();
               const ticks = timeAxis(x0, x1, width).ticks;
@@ -1050,6 +1040,7 @@ export function ScopeChart(props: ScopeChartProps) {
               let top = 0;
               for (let lane = 0; lane < ls.length; lane++) {
                 const laneChannels = ls[lane];
+                const range = ranges[lane];
                 const laneHeight = laneHs[lane] ?? 0;
                 const laneTop = top;
                 top += laneHeight;
@@ -1062,58 +1053,37 @@ export function ScopeChart(props: ScopeChartProps) {
                   cx.lineTo(width, y);
                   cx.stroke();
                 }
-                if (!(laneHeight > 0) || !laneChannels.length) continue;
-                const many = laneChannels.length > 1;
-                const bandHeight = laneHeight / laneChannels.length;
-                for (let ci = 0; ci < laneChannels.length; ci++) {
-                  const channel = laneChannels[ci];
-                  const range = ranges[channel];
-                  const bandTop = laneTop + ci * bandHeight;
-                  if (ci > 0) {
-                    cx.strokeStyle = t.grid;
-                    cx.lineWidth = 1;
-                    const y = Math.round(bandTop) + 0.5;
-                    cx.beginPath();
-                    cx.moveTo(0, y);
-                    cx.lineTo(width, y);
-                    cx.stroke();
-                  }
-                  if (!range) continue;
-                  if (many) {
-                    cx.globalAlpha = 0.045;
-                    cx.fillStyle = CHANNELS[channel].color;
-                    cx.fillRect(0, bandTop, width, bandHeight);
-                    cx.globalAlpha = 1;
-                  }
-                  const y0 = range.y0;
-                  const y1 = range.y1;
-                  const padY = Math.min(many ? 4 : 7, Math.max(1, bandHeight * (many ? 0.1 : 0.08)));
-                  const traceHeight = Math.max(1, bandHeight - padY * 2);
-                  if (y0 < 0 && y1 > 0) {
-                    const zero = bandTop + padY + ((y1 - 0) / (y1 - y0)) * traceHeight;
-                    cx.strokeStyle = t.grid;
-                    cx.lineWidth = 1;
-                    cx.setLineDash([2, 3]);
-                    cx.beginPath();
-                    cx.moveTo(0, Math.round(zero) + 0.5);
-                    cx.lineTo(width, Math.round(zero) + 0.5);
-                    cx.stroke();
-                    cx.setLineDash([]);
-                  }
+                if (!range || !(laneHeight > 0) || !laneChannels.length) continue;
+                const y0 = range.y0;
+                const y1 = range.y1;
+                const padY = Math.min(7, laneHeight * 0.08);
+                const traceHeight = Math.max(1, laneHeight - padY * 2);
+                if (y0 < 0 && y1 > 0) {
+                  const zero = laneTop + padY + ((y1 - 0) / (y1 - y0)) * traceHeight;
+                  cx.strokeStyle = t.grid;
+                  cx.lineWidth = 1;
+                  cx.setLineDash([2, 3]);
+                  cx.beginPath();
+                  cx.moveTo(0, Math.round(zero) + 0.5);
+                  cx.lineTo(width, Math.round(zero) + 0.5);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                }
+                for (const channel of laneChannels) {
                   const d = store.trace(channel, {
                     x0,
                     x1,
                     y0,
                     y1,
                     left: 0,
-                    top: bandTop + padY,
+                    top: laneTop + padY,
                     width,
                     height: traceHeight,
                     density: pixelRatio(),
                   });
                   if (!d) continue;
                   cx.strokeStyle = CHANNELS[channel].color;
-                  cx.lineWidth = many ? 1.25 : 1.7;
+                  cx.lineWidth = laneChannels.length > 1 ? 1.35 : 1.7;
                   cx.stroke(new Path2D(d));
                 }
               }

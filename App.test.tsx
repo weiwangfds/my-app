@@ -191,8 +191,7 @@ test("channels can be merged and split again", async () => {
   expect(app.texts()).toContain("CH6");
   expect(app.shows("id:y-max-1")).toBe(true);
   expect(app.shows("id:y-min-1")).toBe(true);
-  expect(app.shows("id:y-max-1-1")).toBe(true);
-  expect(app.shows("id:y-max-1-6")).toBe(true);
+  expect(app.shows("id:y-max-1-1")).toBe(false);
   expect(app.shows("id:y-max-2")).toBe(false);
   expect(app.texts().filter((t) => t === "0.958").length).toBe(1);
 
@@ -208,7 +207,7 @@ test("channels can be merged and split again", async () => {
   expect(app.shows("id:channel-label-6")).toBe(false);
 });
 
-test("merged lanes give each channel its own band and voltage range", async () => {
+test("merged lanes use the combined max/min of their channels as total voltage", async () => {
   const app = await openScope();
   const count = (text: string) => app.texts().filter((t) => t === text).length;
 
@@ -218,15 +217,14 @@ test("merged lanes give each channel its own band and voltage range", async () =
   await app.press("id:merge-apply");
   expect(app.accessibility("id:lane-label-3")?.label).toBe("CH2 + CH3");
 
-  // CH2: -0.150 ~ 0.929, CH3: -0.132 ~ 0.655, each in its own band and range.
+  // CH2: -0.150 ~ 0.929, CH3: -0.132 ~ 0.655 -> merged total: -0.150 ~ 0.929.
   expect(app.shows("id:y-max-3")).toBe(true);
   expect(app.shows("id:y-min-3")).toBe(true);
-  expect(app.shows("id:y-max-3-3")).toBe(true);
-  expect(app.shows("id:y-min-3-3")).toBe(true);
+  expect(app.shows("id:y-max-3-3")).toBe(false);
   expect(count("0.929")).toBe(1);
   expect(count("-0.150")).toBe(1);
-  expect(count("0.655")).toBe(1);
-  expect(count("-0.132")).toBe(1);
+  expect(count("0.655")).toBe(0);
+  expect(count("-0.132")).toBe(0);
   // The five remaining separate lanes keep the unified global range.
   expect(count("0.958")).toBe(5);
   expect(count("-0.626")).toBe(5);
