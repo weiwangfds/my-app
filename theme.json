@@ -1,0 +1,57 @@
+{
+  "cssVars": {
+    "theme": {
+      "radius": "10px"
+    },
+    "light": {
+      "background": "#f4f7fb",
+      "foreground": "#0f172a",
+      "card": "#ffffff",
+      "card-foreground": "#0f172a",
+      "popover": "#ffffff",
+      "popover-foreground": "#0f172a",
+      "primary": "#2563eb",
+      "primary-foreground": "#ffffff",
+      "secondary": "#eef2f8",
+      "secondary-foreground": "#1e293b",
+      "muted": "#eef2f8",
+      "muted-foreground": "#64748b",
+      "accent": "#e3edff",
+      "accent-foreground": "#1d4ed8",
+      "destructive": "#dc2626",
+      "border": "#dbe3ef",
+      "input": "#dbe3ef",
+      "ring": "#3b82f6",
+      "chart-1": "#f59e0b",
+      "chart-2": "#06b6d4",
+      "chart-3": "#8b5cf6",
+      "chart-4": "#10b981",
+      "chart-5": "#ec4899"
+    },
+    "dark": {
+      "background": "#0a1120",
+      "foreground": "#e5edf8",
+      "card": "#111b2e",
+      "card-foreground": "#e5edf8",
+      "popover": "#111b2e",
+      "popover-foreground": "#e5edf8",
+      "primary": "#3b82f6",
+      "primary-foreground": "#ffffff",
+      "secondary": "#1a2740",
+      "secondary-foreground": "#dbe7f7",
+      "muted": "#162238",
+      "muted-foreground": "#94a3b8",
+      "accent": "#1b2d4b",
+      "accent-foreground": "#93c5fd",
+      "destructive": "#f87171",
+      "border": "#22324e",
+      "input": "#2b3d5c",
+      "ring": "#60a5fa",
+      "chart-1": "#fbbf24",
+      "chart-2": "#22d3ee",
+      "chart-3": "#a78bfa",
+      "chart-4": "#34d399",
+      "chart-5": "#f472b6"
+    }
+  }
+}

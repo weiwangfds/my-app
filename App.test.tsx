@@ -67,6 +67,42 @@ test("first launch asks for storage location and allows changing it", async () =
   expect(app.texts()).toContain(nextDir);
 });
 
+test("theme can follow system or switch between light and dark and persists", async () => {
+  const dir = `/tmp/nsh-wave-theme-${Date.now()}`;
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    colorScheme: "light",
+    storage: { [STORAGE_DIR_KEY]: dir },
+  });
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  expect(app.accessibility("id:theme-system")?.selected).toBe(true);
+  const lightBg = app.viewStyle("id:home-screen")?.backgroundColor;
+
+  await app.press("id:theme-dark");
+  expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+  await app.waitUntil(() => app.storage()["appearance-mode"] === "dark");
+  const darkBg = app.viewStyle("id:home-screen")?.backgroundColor;
+  expect(darkBg).not.toBe(lightBg);
+
+  const reopened = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    colorScheme: "light",
+    storage: app.storage(),
+  });
+  await reopened.waitFor("id:home-screen", { timeout: 20_000 });
+  await reopened.waitUntil(() => reopened.accessibility("id:theme-dark")?.selected === true);
+  await reopened.press("id:theme-light");
+  expect(reopened.accessibility("id:theme-light")?.selected).toBe(true);
+  await reopened.waitUntil(() => reopened.storage()["appearance-mode"] === "light");
+  await reopened.press("id:theme-system");
+  expect(reopened.accessibility("id:theme-system")?.selected).toBe(true);
+  await reopened.waitUntil(() => reopened.storage()["appearance-mode"] === "system");
+});
+
 test("uploaded waveform files are listed and open in the viewer", async () => {
   const dir = `/tmp/nsh-wave-upload-${Date.now()}`;
   const app = await open("./App.tsx", {

@@ -6,7 +6,7 @@ import { mkdir, readdir, stat } from "fs/promises";
 import { homedir } from "os";
 import { basename, isAbsolute, join } from "path";
 import { WaveFiles } from "my-app-native";
-import { WaveLibrary, StorageSetup, type Notice, type WaveformFile } from "./Library";
+import { WaveLibrary, StorageSetup, ThemeToggle, loadAppearance, type Notice, type WaveformFile } from "./Library";
 import { ScopeChart } from "./ScopeChart";
 import {
   CHANNELS,
@@ -531,6 +531,7 @@ function WaveformViewer(props: { path: string; onBack: () => void }) {
             >
               <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>重置</Text>
             </View>
+            <ThemeToggle />
           </View>
         </View>
 
@@ -918,6 +919,7 @@ function WaveformViewer(props: { path: string; onBack: () => void }) {
 }
 
 function App() {
+  loadAppearance();
   const storageLoaded = signal(false);
   const storageDir = signal<string | null>(null);
   const screen = signal<"home" | "viewer" | "settings">("home");

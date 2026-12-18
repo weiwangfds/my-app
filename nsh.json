@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "build": 1,
   "icon": "icon.svg",
+  "theme": "theme.json",
+  "appearance": "system",
   "dependencies": {
     "my-app-native": {
       "path": "ext/my-app-native"
