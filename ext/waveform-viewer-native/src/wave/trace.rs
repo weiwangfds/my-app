@@ -143,21 +143,45 @@ impl WaveFile {
             let chunk_end = (ci + 1) * chunk_rows;
             let stop = end.min(chunk_end);
             let count = stop - pos;
-            if local_start + count > chunk.rows as usize {
+            let rows = chunk.rows as usize;
+            if local_start + count > rows {
                 pos = stop;
                 continue;
             }
-            let times = self.time_values(ci, local_start, local_start + count)?;
-            let values = self.channel_values(ci, channel, local_start, local_start + count)?;
-            for i in 0..count {
-                let time = times.get(i).copied().unwrap_or(f64::NAN);
-                let value = values.get(i).copied().map(f64::from).unwrap_or(f64::NAN);
-                if !time.is_finite() || !value.is_finite() {
-                    writer.gap();
-                    continue;
+            if self.time_cache.find(&ci).is_some() && self.value_cache.find(&ci).is_some() {
+                let times = self.time_cache.find(&ci).unwrap();
+                let values = self.value_cache.find(&ci).unwrap();
+                let base = channel * rows + local_start;
+                for i in 0..count {
+                    let time = times
+                        .get(local_start + i)
+                        .copied()
+                        .unwrap_or(f64::NAN);
+                    let value = values
+                        .get(base + i)
+                        .copied()
+                        .map(f64::from)
+                        .unwrap_or(f64::NAN);
+                    if !time.is_finite() || !value.is_finite() {
+                        writer.gap();
+                        continue;
+                    }
+                    let px = r1(left + (time - x0) * kx);
+                    writer.point(px, py_of(value));
                 }
-                let px = r1(left + (time - x0) * kx);
-                writer.point(px, py_of(value));
+            } else {
+                let times = self.time_values(ci, local_start, local_start + count)?;
+                let values = self.channel_values(ci, channel, local_start, local_start + count)?;
+                for i in 0..count {
+                    let time = times.get(i).copied().unwrap_or(f64::NAN);
+                    let value = values.get(i).copied().map(f64::from).unwrap_or(f64::NAN);
+                    if !time.is_finite() || !value.is_finite() {
+                        writer.gap();
+                        continue;
+                    }
+                    let px = r1(left + (time - x0) * kx);
+                    writer.point(px, py_of(value));
+                }
             }
             pos = stop;
         }
@@ -237,19 +261,24 @@ impl WaveFile {
                 pos = stop;
                 continue;
             }
-            let values = self.channel_values(ci, channel, local_start, local_end)?;
             self.ensure_time_chunk(ci)?;
+            self.ensure_value_chunk(ci)?;
             let Some(times) = self.time_cache.find(&ci) else {
                 pos = stop;
                 continue;
             };
+            let Some(values) = self.value_cache.find(&ci) else {
+                pos = stop;
+                continue;
+            };
+            let base = channel * rows;
             for offset in 0..count {
                 let time = times
                     .get(local_start + offset)
                     .copied()
                     .unwrap_or(f64::NAN);
                 let value = values
-                    .get(offset)
+                    .get(base + local_start + offset)
                     .copied()
                     .map(f64::from)
                     .unwrap_or(f64::NAN);

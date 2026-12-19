@@ -48,9 +48,11 @@ pub fn convert_progress(dest_path: String) -> f64 {
         .and_then(|map| map.get(&dest_path).copied())
         .unwrap_or(0.0)
 }
-const TIME_CHUNK_CACHE: usize = 4;
+// Capped below 3 GiB total app memory: ~1.5 GiB values + ~128 MiB times + ~120 MiB tiles.
+const TIME_CHUNK_CACHE: usize = 256;
+const VALUE_CACHE_BUDGET_BYTES: usize = 1536 * 1024 * 1024;
 const BUCKET_TILE: usize = 256;
-const BUCKET_TILE_CACHE: usize = 64;
+const BUCKET_TILE_CACHE: usize = 4096;
 const RAW_COLUMN_LIMIT: usize = CHUNK_ROWS * 3;
 const STATS_SAMPLE_LIMIT: usize = 262_144;
 const STATS_WINDOW_SAMPLES: usize = 8_192;
@@ -72,6 +74,7 @@ impl<K: PartialEq, V> LruCache<K, V> {
     fn find(&self, key: &K) -> Option<&V> {
         self.entries
             .iter()
+            .rev()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v)
     }
@@ -86,9 +89,51 @@ impl<K: PartialEq, V> LruCache<K, V> {
     }
 }
 
+struct ValueChunkCache {
+    entries: Vec<(usize, Vec<f32>)>,
+    bytes: usize,
+    budget: usize,
+}
+
+impl ValueChunkCache {
+    fn new(budget: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            bytes: 0,
+            budget,
+        }
+    }
+
+    fn find(&self, key: &usize) -> Option<&Vec<f32>> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    fn put(&mut self, key: usize, value: Vec<f32>) {
+        let size = value.len() * std::mem::size_of::<f32>();
+        if size > self.budget {
+            return;
+        }
+        if let Some(index) = self.entries.iter().position(|(ci, _)| *ci == key) {
+            let (_, old) = self.entries.remove(index);
+            self.bytes = self.bytes.saturating_sub(old.len() * std::mem::size_of::<f32>());
+        }
+        while self.bytes + size > self.budget && !self.entries.is_empty() {
+            let (_, old) = self.entries.remove(0);
+            self.bytes = self.bytes.saturating_sub(old.len() * std::mem::size_of::<f32>());
+        }
+        self.bytes += size;
+        self.entries.push((key, value));
+    }
+}
+
 #[derive(Default)]
 struct PrefetchData {
     times: Vec<(usize, Vec<f64>)>,
+    values: Vec<(usize, Vec<f32>)>,
     tiles: Vec<((usize, usize), Vec<u8>)>,
 }
 
@@ -100,6 +145,7 @@ pub struct WaveFile {
     header: Header,
     chunks: Vec<ChunkInfo>,
     time_cache: LruCache<usize, Vec<f64>>,
+    value_cache: ValueChunkCache,
     tile_cache: LruCache<(usize, usize), Vec<u8>>,
 }
 
@@ -132,6 +178,29 @@ impl WaveFile {
             .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
             .collect();
         self.time_cache.put(ci, values);
+        Ok(())
+    }
+
+    fn ensure_value_chunk(&mut self, ci: usize) -> Result<(), String> {
+        if self.value_cache.find(&ci).is_some() {
+            return Ok(());
+        }
+        let chunk = *self
+            .chunks
+            .get(ci)
+            .ok_or_else(|| "数据块索引越界".to_owned())?;
+        let count = chunk.rows as usize * CHANNELS;
+        let mut buf = vec![0u8; count * 4];
+        let offset = chunk.offset + chunk.rows as u64 * 8;
+        let file = self.opened_file()?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        let values: Vec<f32> = buf
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        self.value_cache.put(ci, values);
         Ok(())
     }
 
@@ -174,6 +243,18 @@ impl WaveFile {
         let chunk_rows = self.header.chunk_rows as usize;
         let ci = index / chunk_rows;
         let local = index - ci * chunk_rows;
+        if let Some(values) = self.value_cache.find(&ci) {
+            let rows = self.chunks[ci].rows as usize;
+            let value = values
+                .get(channel * rows + local)
+                .copied()
+                .unwrap_or(f32::NAN);
+            return Ok(if value.is_finite() {
+                f64::from(value)
+            } else {
+                f64::NAN
+            });
+        }
         let chunk = *self
             .chunks
             .get(ci)
@@ -359,6 +440,13 @@ impl WaveFile {
         let end = end.min(rows);
         if end <= start || channel >= CHANNELS {
             return Ok(Vec::new());
+        }
+        if let Some(values) = self.value_cache.find(&ci) {
+            let offset = channel * rows;
+            return Ok(values
+                .get(offset + start..offset + end)
+                .map(|slice| slice.to_vec())
+                .unwrap_or_default());
         }
         let count = end - start;
         let offset = chunk.offset
@@ -697,6 +785,7 @@ impl WaveFile {
             header: Header::default(),
             chunks: Vec::new(),
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
+            value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
         }
     }
@@ -713,6 +802,7 @@ impl WaveFile {
             wave.header = opened.header;
             wave.chunks = opened.chunks;
             wave.time_cache = LruCache::new(TIME_CHUNK_CACHE);
+            wave.value_cache = ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES);
             wave.tile_cache = LruCache::new(BUCKET_TILE_CACHE);
         });
         Ok(meta)
@@ -787,6 +877,28 @@ impl WaveFile {
         if chunk_rows == 0 {
             return vec![f64::NAN; CHANNELS];
         }
+        let ci = index / chunk_rows;
+        let local = index - ci * chunk_rows;
+        if self.value_cache.find(&ci).is_some() {
+            let Some(chunk) = self.chunks.get(ci) else {
+                return vec![f64::NAN; CHANNELS];
+            };
+            let rows = chunk.rows as usize;
+            let values = self.value_cache.find(&ci).unwrap();
+            return (0..CHANNELS)
+                .map(|channel| {
+                    let value = values
+                        .get(channel * rows + local)
+                        .copied()
+                        .unwrap_or(f32::NAN);
+                    if value.is_finite() {
+                        f64::from(value)
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect();
+        }
         (0..CHANNELS)
             .map(|channel| self.value_at(channel, index).unwrap_or(f64::NAN))
             .collect()
@@ -817,6 +929,7 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
             wave.stats_sync(&channels, x0, x1)
@@ -976,11 +1089,13 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
             wave.prefetch_sync(x0, x1, width, density, center)?;
             Ok(PrefetchData {
                 times: wave.time_cache.entries,
+                values: wave.value_cache.entries,
                 tiles: wave.tile_cache.entries,
             })
         })
@@ -993,6 +1108,11 @@ impl WaveFile {
             for (ci, values) in data.times {
                 if wave.time_cache.find(&ci).is_none() {
                     wave.time_cache.put(ci, values);
+                }
+            }
+            for (ci, values) in data.values {
+                if wave.value_cache.find(&ci).is_none() {
+                    wave.value_cache.put(ci, values);
                 }
             }
             for (key, buf) in data.tiles {
@@ -1034,20 +1154,24 @@ impl WaveFile {
         }
         let chunks = self.chunks.len();
         let mut load_chunk = vec![center, x0, x1, (x0 + x1) / 2.0];
-        let raw = i1 > i0 && i1 - i0 <= cols.saturating_mul(2);
+        let samples = i1.saturating_sub(i0);
+        let raw = samples > 0 && samples <= cols.saturating_mul(2);
+        let column_scan = samples > 0
+            && !raw
+            && samples <= RAW_COLUMN_LIMIT
+            && samples as f64 <= 16.0 * width;
         if i1 > i0 {
             let first = i0 / chunk_rows;
             let last = (i1 - 1) / chunk_rows;
             for ci in first..=last.min(first + 1) {
                 load_chunk.push(self.chunk_time(ci.min(chunks - 1)));
             }
-        }
-        if raw {
-            let first = i0 / chunk_rows;
-            let last = (i1 - 1) / chunk_rows;
-            let end = last.min(first + 2);
-            for ci in first..=end {
-                self.ensure_time_chunk(ci)?;
+            if raw || column_scan {
+                let end = if raw { last.min(first + 2) } else { last };
+                for ci in first..=end {
+                    self.ensure_time_chunk(ci)?;
+                    self.ensure_value_chunk(ci)?;
+                }
             }
         }
         for time in load_chunk {
@@ -1059,7 +1183,11 @@ impl WaveFile {
                 self.ensure_time_chunk(ci)?;
             }
         }
-        let _ = self.nearest_index_result(center)?;
+        if let Ok(Some(index)) = self.nearest_index_result(center) {
+            let ci = (index / chunk_rows).min(chunks - 1);
+            self.ensure_time_chunk(ci)?;
+            self.ensure_value_chunk(ci)?;
+        }
         if i1 > i0 {
             let coarse_cols = ((cols + 3) / 4).max(1);
             let targets: Vec<usize> = if raw {
