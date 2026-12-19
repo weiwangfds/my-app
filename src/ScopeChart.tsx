@@ -168,13 +168,13 @@ export function ScopeChart(props: ScopeChartProps) {
     if (!m || !(m.span > 0)) return;
     cancelViewAnimation();
     markInteractive();
-    props.view.set(clampView(a, b, m.span));
+    props.view.set(clampView(a, b, m.span, m.step));
   };
 
   const animateViewRange = (a: number, b: number) => {
     const m = meta();
     if (!m || !(m.span > 0)) return;
-    const target = clampView(a, b, m.span);
+    const target = clampView(a, b, m.span, m.step);
     const start = currentRange();
     if (Math.abs(target[0] - start[0]) < 1e-9 && Math.abs(target[1] - start[1]) < 1e-9) return;
     cancelAnimationFrame(viewAnimFrame);
@@ -253,7 +253,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (!m || !(m.span > 0)) return;
     cancelViewAnimation();
     markInteractive();
-    props.view.set(zoomRange(currentRange(), m.span, factor, fraction));
+    props.view.set(zoomRange(currentRange(), m.span, factor, fraction, m.step));
   };
 
   const panPixels = (dx: number) => {

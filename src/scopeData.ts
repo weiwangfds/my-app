@@ -175,12 +175,14 @@ export async function computeChannelStats(channels: number[], x0: number, x1: nu
   }
 }
 
-export function minViewSpan(fullSpan: number): number {
-  return Math.max(fullSpan / 20000, 0.0005);
+export function minViewSpan(fullSpan: number, step = 0): number {
+  const floor = Math.min(fullSpan, 0.0005);
+  const byStep = step > 0 && Number.isFinite(step) ? step * 4 : fullSpan / 20000;
+  return Math.min(fullSpan, Math.max(byStep, floor));
 }
 
-export function clampView(a: number, b: number, fullSpan: number): [number, number] {
-  const minSpan = minViewSpan(fullSpan);
+export function clampView(a: number, b: number, fullSpan: number, step = 0): [number, number] {
+  const minSpan = minViewSpan(fullSpan, step);
   let width = Math.max(minSpan, Math.min(fullSpan, b - a));
   let x0 = a;
   if (x0 < 0) x0 = 0;
@@ -188,14 +190,20 @@ export function clampView(a: number, b: number, fullSpan: number): [number, numb
   return [x0, x0 + width];
 }
 
-export function zoomRange(range: [number, number], fullSpan: number, factor: number, pivotFraction: number): [number, number] {
+export function zoomRange(
+  range: [number, number],
+  fullSpan: number,
+  factor: number,
+  pivotFraction: number,
+  step = 0,
+): [number, number] {
   const x0 = range[0];
   const x1 = range[1];
   const oldSpan = x1 - x0;
   const pivot = x0 + oldSpan * Math.min(1, Math.max(0, pivotFraction));
-  const newSpan = Math.max(minViewSpan(fullSpan), Math.min(fullSpan, oldSpan / factor));
+  const newSpan = Math.max(minViewSpan(fullSpan, step), Math.min(fullSpan, oldSpan / factor));
   const n0 = pivot - (pivot - x0) * (newSpan / oldSpan);
-  return clampView(n0, n0 + newSpan, fullSpan);
+  return clampView(n0, n0 + newSpan, fullSpan, step);
 }
 
 export interface TimeTick {
