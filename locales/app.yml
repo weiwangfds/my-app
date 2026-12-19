@@ -372,12 +372,6 @@ viewer.showTrigger:
 viewer.hideHistogram:
   en: "Hide amplitude histogram"
   zh-CN: "隐藏幅度直方图"
-viewer.showEye:
-  en: "Show eye diagram and jitter"
-  zh-CN: "显示眼图与抖动"
-viewer.hideEye:
-  en: "Hide eye diagram and jitter"
-  zh-CN: "隐藏眼图与抖动"
 viewer.showHistogram:
   en: "Show amplitude histogram"
   zh-CN: "显示幅度直方图"
@@ -621,51 +615,6 @@ scope.histogramVisible:
 scope.histogramGlobal:
   en: "Global"
   zh-CN: "全局"
-scope.eye:
-  en: "Eye Diagram & Jitter"
-  zh-CN: "眼图与抖动"
-scope.eyeChannel:
-  en: "Channel"
-  zh-CN: "通道"
-scope.eyeThreshold:
-  en: "Threshold"
-  zh-CN: "阈值"
-scope.eyePeriod:
-  en: "Period (µs)"
-  zh-CN: "周期 (µs)"
-scope.eyeAuto:
-  en: "Auto"
-  zh-CN: "自动"
-scope.eyeManual:
-  en: "Manual"
-  zh-CN: "手动"
-scope.eyeAutoFrequency:
-  en: "Frequency"
-  zh-CN: "自动频率"
-scope.eyeMultiSummary:
-  en: "%{eyes} eyes · %{traces} traces"
-  zh-CN: "%{eyes} 个眼图 · %{traces} 条迹线"
-scope.eyeRmsJitter:
-  en: "RMS jitter"
-  zh-CN: "抖动 RMS"
-scope.eyePpJitter:
-  en: "Peak-to-peak"
-  zh-CN: "峰峰值"
-scope.eyeHeight:
-  en: "Eye height"
-  zh-CN: "眼高"
-scope.eyeWidth:
-  en: "Eye width"
-  zh-CN: "眼宽"
-scope.eyeTraces:
-  en: "%{count} traces"
-  zh-CN: "%{count} 条迹线"
-scope.eyeNoData:
-  en: "No valid signal in this capture"
-  zh-CN: "当前波形没有可分析的有效信号"
-scope.eyeInvalid:
-  en: "Enter a valid threshold and period"
-  zh-CN: "请输入有效的阈值和周期"
 scope.triggerLogic:
   en: "Logic"
   zh-CN: "逻辑"

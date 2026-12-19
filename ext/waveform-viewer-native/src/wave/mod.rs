@@ -9,7 +9,6 @@ use std::sync::{LazyLock, Mutex};
 use nsh_core::prelude::*;
 
 mod format;
-mod eye;
 mod freq;
 mod ingest;
 mod measure;
@@ -1010,57 +1009,6 @@ impl WaveFile {
                 64
             };
             measure::histogram_channel(&mut wave, channel as usize, start, end, bins)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Offline eye diagram and jitter analysis for `channel` over `[x0, x1]`.
-    ///
-    /// `period` is the unit interval in microseconds; pass 0 to auto-detect
-    /// active frequencies from the channel while removing idle gaps and
-    /// produce one eye per frequency band. Returns `[eye_count, ...eyes]`,
-    /// where each eye is `[period_us, frequency_hz, rms_jitter_us,
-    /// pp_jitter_us, eye_height, eye_width_us, trace_count, point_count,
-    /// ...samples]`.
-    pub async fn eye(
-        this: Instance<Self>,
-        channel: f64,
-        threshold: f64,
-        period: f64,
-        x0: f64,
-        x1: f64,
-    ) -> Result<Vec<f64>, String> {
-        let info = this.with(|wave| {
-            if wave.ready() {
-                Some((wave.path.clone(), wave.math))
-            } else {
-                None
-            }
-        });
-        let Some((path, math)) = info else {
-            return Ok(Vec::new());
-        };
-        blocking(move || -> Result<Vec<f64>, String> {
-            let opened = open_wave(&path)?;
-            let mut wave = WaveFile {
-                path,
-                file: Some(opened.file),
-                header: opened.header,
-                chunks: opened.chunks,
-                math,
-                time_cache: LruCache::new(TIME_CHUNK_CACHE),
-                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
-                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
-            };
-            if !channel.is_finite()
-                || channel < 0.0
-                || !wave.valid_channel(channel as usize)
-            {
-                return Ok(Vec::new());
-            }
-            let (start, end) = wave.analysis_range(x0, x1);
-            eye::analyze_eye(&mut wave, channel as usize, threshold, period, start, end)
         })
         .await
         .map_err(|error| error.to_string())?

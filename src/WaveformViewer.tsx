@@ -91,7 +91,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const spectrumOpen = signal(false);
   const triggerOpen = signal(false);
   const histogramOpen = signal(false);
-  const eyeOpen = signal(false);
   const mathPanelOpen = signal(false);
   const mathEnabled = signal(false);
   const mathOp = signal(0);
@@ -555,7 +554,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   spectrumOpen.set(false);
                   triggerOpen.set(false);
                   histogramOpen.set(false);
-                  eyeOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -591,7 +589,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   triggerOpen.set(false);
                   histogramOpen.set(false);
-                  eyeOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -627,7 +624,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
                   histogramOpen.set(false);
-                  eyeOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -663,7 +659,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
                   triggerOpen.set(false);
-                  eyeOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -688,42 +683,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             </View>
             <View
               role="button"
-              testID="eye-toggle"
-              accessibilityLabel={eyeOpen() ? t("viewer.hideEye") : t("viewer.showEye")}
-              accessibilityState={{ selected: eyeOpen() }}
-              tooltip={<Hint label={eyeOpen() ? t("viewer.hideEye") : t("viewer.showEye")} />}
-              onPress={() => {
-                const next = !eyeOpen();
-                eyeOpen.set(next);
-                if (next) {
-                  statsOpen.set(false);
-                  spectrumOpen.set(false);
-                  triggerOpen.set(false);
-                  histogramOpen.set(false);
-                  mathPanelOpen.set(false);
-                  annotationsOpen.set(false);
-                  annotationTool.set(null);
-                }
-              }}
-              style={{
-                ...iconButtonStyle,
-                cursor: "pointer",
-                transitionProperty: "all",
-                transitionDuration: 140,
-                transitionTimingFunction: "ease-out",
-                borderWidth: 1,
-                borderColor: eyeOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                backgroundColor: eyeOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
-              }}
-              hoverStyle={{
-                backgroundColor: eyeOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
-              }}
-              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-            >
-              <Icon name="eye" size={15} color={eyeOpen() ? "inverse" : "foreground"} />
-            </View>
-            <View
-              role="button"
               testID="math-toggle"
               accessibilityLabel={mathPanelOpen() ? t("viewer.hideMath") : t("viewer.showMath")}
               accessibilityState={{ selected: mathPanelOpen() }}
@@ -736,7 +695,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   spectrumOpen.set(false);
                   triggerOpen.set(false);
                   histogramOpen.set(false);
-                  eyeOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -1190,7 +1148,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             showSpectrum={spectrumOpen}
             showTrigger={triggerOpen}
             showHistogram={histogramOpen}
-            showEye={eyeOpen}
             showMath={mathPanelOpen}
             mathEnabled={mathEnabled}
             mathOp={mathOp}
@@ -1200,7 +1157,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
             onTriggerOpenChange={(open) => triggerOpen.set(open)}
             onHistogramOpenChange={(open) => histogramOpen.set(open)}
-            onEyeOpenChange={(open) => eyeOpen.set(open)}
             onMathOpenChange={(open) => mathPanelOpen.set(open)}
             onMathEnabledChange={setMathEnabled}
             onMathOpChange={updateMathOp}

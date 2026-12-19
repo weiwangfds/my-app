@@ -63,7 +63,6 @@ import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
 import { TriggerPanel } from "./TriggerPanel";
 import { HistogramPanel } from "./HistogramPanel";
-import { EyePanel } from "./EyePanel";
 import { MathPanel } from "./MathPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
@@ -92,7 +91,6 @@ export interface ScopeChartProps {
   showSpectrum: Accessor<boolean>;
   showTrigger: Accessor<boolean>;
   showHistogram: Accessor<boolean>;
-  showEye: Accessor<boolean>;
   showMath: Accessor<boolean>;
   mathEnabled: Accessor<boolean>;
   mathOp: Accessor<number>;
@@ -102,7 +100,6 @@ export interface ScopeChartProps {
   onSpectrumOpenChange: (open: boolean) => void;
   onTriggerOpenChange: (open: boolean) => void;
   onHistogramOpenChange: (open: boolean) => void;
-  onEyeOpenChange: (open: boolean) => void;
   onMathOpenChange: (open: boolean) => void;
   onMathEnabledChange: (enabled: boolean) => void;
   onMathOpChange: (op: number) => void;
@@ -1382,16 +1379,6 @@ export function ScopeChart(props: ScopeChartProps) {
         theme={theme}
         container={chartSize}
         onOpenChange={props.onHistogramOpenChange}
-      />
-
-      <EyePanel
-        open={props.showEye}
-        range={rangeView}
-        fullRange={fullRangeView}
-        visibleChannels={props.visibleChannels}
-        theme={theme}
-        container={chartSize}
-        onOpenChange={props.onEyeOpenChange}
       />
 
       <MathPanel

@@ -504,68 +504,7 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
     }
 
     #[test]
-    fn eye_diagram_and_jitter_metrics() {
-        let csv = temp_file("eye.csv");
-        let wfm = temp_file("eye.wfm");
-        let bits = [
-            0u8, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0,
-            0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1,
-        ];
-        let bit_rows = 50usize;
-        write_function_csv(&csv, 2400, 1e-6, |i| {
-            let mut values = [0.0; CHANNELS];
-            values[0] = f64::from(bits[(i / bit_rows) % bits.len()]);
-            values
-        });
-        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
-        let mut wave = open_test_wave(&wfm);
-        let eye = super::eye::analyze_eye(&mut wave, 0, 0.5, 50.0, 0, 2400).unwrap();
-        assert_eq!(eye[0], 1.0, "one manual eye");
-        assert!((eye[1] - 50.0).abs() < 1e-9);
-        assert!((eye[2] - 20_000.0).abs() < 1.0, "frequency {}", eye[2]);
-        assert!(eye[3] < 1.0, "rms jitter {}", eye[3]);
-        assert!(eye[4] < 1.0, "pp jitter {}", eye[4]);
-        assert!(eye[5] > 0.8, "eye height {}", eye[5]);
-        assert!(eye[6] > 45.0, "eye width {}", eye[6]);
-        let trace_count = eye[7] as usize;
-        let point_count = eye[8] as usize;
-        assert!(trace_count > 0 && trace_count <= 64);
-        assert_eq!(eye.len(), 9 + trace_count * point_count);
-        let _ = fs::remove_file(csv);
-        let _ = fs::remove_file(wfm);
-
-        let csv = temp_file("eye-multi.csv");
-        let wfm = temp_file("eye-multi.wfm");
-        write_function_csv(&csv, 4000, 1e-6, |i| {
-            let t = i as f64;
-            let burst_a = t >= 100.0 && t < 700.0 && ((t - 100.0) % 20.0) < 10.0;
-            let burst_b = t >= 2000.0 && t < 2600.0 && ((t - 2000.0) % 10.0) < 5.0;
-            let mut values = [0.0; CHANNELS];
-            values[0] = f64::from(burst_a || burst_b);
-            values
-        });
-        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
-        let mut wave = open_test_wave(&wfm);
-        let auto = super::eye::analyze_eye(&mut wave, 0, 0.5, 0.0, 0, 4000).unwrap();
-        assert_eq!(auto[0], 2.0, "two active frequencies: {auto:?}");
-        let mut cursor = 1usize;
-        let mut frequencies = Vec::new();
-        for _ in 0..2 {
-            let period = auto[cursor];
-            frequencies.push(auto[cursor + 1]);
-            assert!(period > 0.0);
-            let traces = auto[cursor + 6] as usize;
-            let points = auto[cursor + 7] as usize;
-            assert!(traces > 0 && points > 0);
-            cursor += 8 + traces * points;
-        }
-        assert_eq!(cursor, auto.len());
-        frequencies.sort_by(|a, b| a.total_cmp(b));
-        assert!((frequencies[0] - 50_000.0).abs() < 2_000.0, "freqs {frequencies:?}");
-        assert!((frequencies[1] - 100_000.0).abs() < 4_000.0, "freqs {frequencies:?}");
-        let _ = fs::remove_file(csv);
-        let _ = fs::remove_file(wfm);
-
+    fn frequency_ignores_idle_bursts() {
         let csv = temp_file("measure-idle.csv");
         let wfm = temp_file("measure-idle.wfm");
         write_function_csv(&csv, 3000, 1e-6, |i| {
