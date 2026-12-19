@@ -9,6 +9,7 @@ import { StorageSetup } from "./src/StorageSetup";
 import { loadAppearance } from "./src/appearance";
 import { WaveformViewer } from "./src/WaveformViewer";
 import { waveCachePath } from "./src/scopeData";
+import { annotationStorageKey } from "./src/scope/annotations";
 
 const STORAGE_DIR_KEY = "waveform-storage-dir";
 const FILE_META_KEY = "waveform-file-meta";
@@ -440,6 +441,17 @@ function App() {
         next[nextName] = value;
         persistFileMeta(next);
       }
+      try {
+        const oldKey = annotationStorageKey(oldWfm);
+        const newKey = annotationStorageKey(newWfm);
+        const saved = await Storage.getItem(oldKey);
+        if (saved) {
+          await Storage.setItem(newKey, saved);
+          await Storage.removeItem(oldKey);
+        }
+      } catch {
+        // Annotation migration is best-effort; the rename itself succeeded.
+      }
       await loadFiles(dir);
       notice.set({ kind: "info", text: `已重命名为 ${nextName}` });
     } catch (error) {
@@ -464,6 +476,7 @@ function App() {
         delete next[file.name];
         persistFileMeta(next);
       }
+      await Storage.removeItem(annotationStorageKey(waveCachePath(join(dir, file.name)))).catch(() => {});
       await loadFiles(dir);
       notice.set({ kind: "info", text: `已删除 ${file.name}` });
     } catch (error) {

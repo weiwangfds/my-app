@@ -16,7 +16,8 @@ export type IconName =
   | "rename"
   | "tag"
   | "trash"
-  | "refresh";
+  | "refresh"
+  | "note";
 
 export interface IconProps {
   name: IconName;
@@ -206,6 +207,15 @@ export function Icon(props: IconProps) {
             cx.lineTo(12.2, 5.4);
             cx.lineTo(9.2, 5.7);
             stroke();
+            break;
+          }
+          case "note": {
+            cx.beginPath();
+            cx.roundRect(2.4, 2, 11.2, 12, 1.6);
+            stroke();
+            line(5, 5.5, 11, 5.5);
+            line(5, 8, 11, 8);
+            line(5, 10.5, 8.8, 10.5);
             break;
           }
         }

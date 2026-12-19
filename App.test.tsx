@@ -676,3 +676,115 @@ test("hovering shows only the channel under the pointer with interpolated voltag
   await app.press("id:view-reset");
   expect(viewRange(app)).toBe("视图 0.00 µs – 10.00 µs");
 });
+
+test("waveform text and range annotations can be added, edited, deleted, and persist", async () => {
+  const app = await openScope();
+  expect(app.shows("id:annotations-toggle")).toBe(true);
+
+  await app.rightClick("id:scope-plot");
+  const menuLabels = (app.menu() ?? []).map((entry) => entry.label);
+  expect(menuLabels).toContain("添加文字标注…");
+  expect(menuLabels).toContain("添加区间标注（当前视图）…");
+  await app.chooseMenuItem("添加文字标注…");
+
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  await app.type("id:annotation-input", "触发点");
+  await app.clear("id:annotation-start-input");
+  await app.type("id:annotation-start-input", "2.5");
+  await app.press("id:annotation-save");
+  expect(app.shows("id:annotation-editor")).toBe(false);
+  expect(plotLabel(app)).toContain("标注：触发点（2.50 µs）");
+  await app.waitUntil(() => Object.values(app.storage()).some((value) => value.includes("触发点")));
+
+  await app.press("id:annotations-toggle");
+  expect(app.shows("id:annotation-panel")).toBe(true);
+  expect(app.shows("id:annotation-item-1")).toBe(true);
+  expect(app.texts()).toContain("触发点");
+
+  await app.press("id:annotation-edit-1");
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  await app.clear("id:annotation-input");
+  await app.type("id:annotation-input", "触发点已更新");
+  await app.press("id:annotation-color-1");
+  await app.press("id:annotation-save");
+  expect(plotLabel(app)).toContain("触发点已更新");
+  expect(app.texts()).toContain("触发点已更新");
+
+  await app.press("id:annotation-add-range");
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.value("id:annotation-start-input")).toBe("0");
+  expect(app.value("id:annotation-end-input")).toBe("10");
+  await app.type("id:annotation-input", "异常区间");
+  await app.press("id:annotation-save");
+  expect(app.shows("id:annotation-item-2")).toBe(true);
+  expect(plotLabel(app)).toContain("异常区间（0.00 µs – 10.00 µs）");
+
+  await app.press("id:annotation-add");
+  await app.type("id:annotation-input", "无效区间");
+  await app.type("id:annotation-end-input", "0");
+  await app.press("id:annotation-save");
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("结束时间必须大于开始时间");
+  await app.press("id:annotation-cancel");
+
+  await app.press("id:annotation-delete-2");
+  expect(app.shows("id:annotation-item-2")).toBe(false);
+  expect(plotLabel(app)).not.toContain("异常区间");
+
+  const reopened = await openScope(app.storage());
+  await reopened.waitUntil(() => plotLabel(reopened).includes("触发点已更新"));
+  await reopened.press("id:annotations-toggle");
+  expect(reopened.shows("id:annotation-item-1")).toBe(true);
+  expect(reopened.texts()).toContain("触发点已更新");
+
+  await reopened.rightClick("id:scope-plot");
+  const reopenedMenu = (reopened.menu() ?? []).map((entry) => entry.label);
+  expect(reopenedMenu).toContain("清除全部标注");
+  await reopened.chooseMenuItem("清除全部标注");
+  expect(plotLabel(reopened)).not.toContain("触发点已更新");
+  expect(reopened.shows("id:annotation-item-1")).toBe(false);
+});
+
+test("box annotations can be drawn by dragging, edited, located and persist", async () => {
+  const app = await openScope();
+  await app.press("id:annotations-toggle");
+  expect(app.shows("id:annotation-panel")).toBe(true);
+  expect(app.shows("id:annotation-add-box")).toBe(true);
+
+  await app.press("id:annotation-add-box");
+  expect(app.shows("id:box-annotate-hint")).toBe(true);
+  await app.drag("id:scope-plot", { x: 100, y: 60 });
+  expect(app.shows("id:box-annotate-hint")).toBe(false);
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("添加框选标注");
+  expect(app.value("id:annotation-start-input")).not.toBe("");
+  expect(app.value("id:annotation-end-input")).not.toBe("");
+
+  await app.type("id:annotation-input", "异常框选");
+  await app.press("id:annotation-save");
+  expect(app.shows("id:annotation-editor")).toBe(false);
+  expect(app.shows("id:annotation-item-1")).toBe(true);
+  expect(plotLabel(app)).toContain("异常框选");
+  await app.waitUntil(() =>
+    Object.values(app.storage()).some((value) => value.includes("异常框选") && value.includes('"box"')),
+  );
+
+  await app.rightClick("id:scope-plot");
+  const menu = (app.menu() ?? []).map((entry) => entry.label);
+  expect(menu).toContain("编辑标注：异常框选");
+  expect(menu).toContain("删除标注：异常框选");
+  await app.chooseMenuItem("编辑标注：异常框选");
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("编辑框选标注");
+  expect(app.value("id:annotation-end-input")).not.toBe("");
+  await app.clear("id:annotation-input");
+  await app.type("id:annotation-input", "异常框选已更新");
+  await app.press("id:annotation-save");
+  expect(plotLabel(app)).toContain("异常框选已更新");
+
+  const reopened = await openScope(app.storage());
+  await reopened.waitUntil(() => plotLabel(reopened).includes("异常框选已更新"));
+  await reopened.press("id:annotations-toggle");
+  expect(reopened.shows("id:annotation-item-1")).toBe(true);
+  expect(reopened.texts()).toContain("异常框选已更新");
+});

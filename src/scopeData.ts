@@ -290,6 +290,25 @@ export function emptyMeasureState(): MeasureState {
   return { lines: [], nextId: 1, arrowX: 0.5, arrowY: 0.5 };
 }
 
+export interface AnnotationBox {
+  y0: number;
+  y1: number;
+}
+
+export interface WaveAnnotation {
+  id: number;
+  text: string;
+  time: number; // anchor time in microseconds
+  endTime: number | null; // range end in microseconds; null for a point annotation
+  box: AnnotationBox | null; // normalized plot height range for a box annotation
+  color: string;
+}
+
+export interface AnnotationState {
+  items: WaveAnnotation[];
+  nextId: number;
+}
+
 export function sampleChannel(channel: number, time: number): number {
   if (!activeWave) return NaN;
   try {

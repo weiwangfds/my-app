@@ -1,4 +1,12 @@
-import { CHANNELS, formatFrequency, formatTimeValue, type CursorLine, type DatasetMeta, type MeasureState } from "../scopeData";
+import {
+  CHANNELS,
+  formatFrequency,
+  formatTimeValue,
+  type AnnotationState,
+  type CursorLine,
+  type DatasetMeta,
+  type MeasureState,
+} from "../scopeData";
 import { HIT_PIXELS } from "./constants";
 import type { HoverInfo, PlotHit, PlotRange } from "./types";
 
@@ -171,6 +179,30 @@ export function buildMarkerLabel(state: MeasureState, laneOf: number[], x0: numb
   return parts.join("；");
 }
 
+export function buildAnnotationLabel(state: AnnotationState, x0: number, x1: number): string {
+  if (!state.items.length || !(x1 > x0)) return "";
+  const span = x1 - x0;
+  const visible = state.items
+    .filter((annotation) => {
+      const end =
+        annotation.endTime !== null && annotation.endTime > annotation.time
+          ? annotation.endTime
+          : annotation.time;
+      return end >= x0 && annotation.time <= x1;
+    })
+    .slice()
+    .sort((a, b) => a.time - b.time || a.id - b.id);
+  if (!visible.length) return "";
+  const parts = visible.map((annotation) => {
+    const end = annotation.endTime;
+    if (end !== null && end > annotation.time) {
+      return `${annotation.text}（${formatTimeValue(annotation.time, span)} – ${formatTimeValue(end, span)}）`;
+    }
+    return `${annotation.text}（${formatTimeValue(annotation.time, span)}）`;
+  });
+  return `标注：${parts.join("；")}`;
+}
+
 export function buildCursorLabel(
   lanes: number[][],
   hasMeta: boolean,
@@ -178,6 +210,7 @@ export function buildCursorLabel(
   x1: number,
   hover: HoverInfo | null,
   markers: string,
+  annotations = "",
 ): string {
   const base = lanes.length > 1 ? "分轨波形图" : lanes.length === 1 && lanes[0].length > 1 ? "合并波形图" : "波形图";
   if (!hasMeta) return base;
@@ -187,6 +220,7 @@ export function buildCursorLabel(
     parts.push(`${CHANNELS[hover.channel].label} ${hover.value.toFixed(3)}，t = ${formatTimeValue(hover.time, span)}`);
   }
   if (markers) parts.push(markers);
+  if (annotations) parts.push(annotations);
   return parts.join("；");
 }
 

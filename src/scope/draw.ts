@@ -6,6 +6,7 @@ import {
   formatTimeValue,
   store,
   timeAxis,
+  type AnnotationState,
   type CursorLine,
   type DatasetMeta,
   type MeasureState,
@@ -121,6 +122,7 @@ export interface ScopeOverlayContext {
   theme: () => ChartTheme;
   meta: () => DatasetMeta | null;
   measurement: () => MeasureState;
+  annotations: () => AnnotationState;
   displayRange: () => [number, number] | null;
   currentRange: () => [number, number];
   channelLanes: () => number[];
@@ -136,6 +138,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
     theme,
     meta,
     measurement,
+    annotations,
     displayRange,
     currentRange,
     channelLanes,
@@ -341,6 +344,121 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                       `${a.label}–${b.label} 总 ΔV ${Math.abs(b.value - a.value).toFixed(3)}`
                     );
                   }
+                }
+              }
+
+              const annState = annotations();
+              if (span0 > 0 && annState.items.length > 0) {
+                const xOfAnn = (time: number) => ((time - x0) / span0) * width;
+                const visible = annState.items
+                  .filter((annotation) => {
+                    const end =
+                      annotation.endTime !== null && annotation.endTime > annotation.time
+                        ? annotation.endTime
+                        : annotation.time;
+                    return end >= x0 && annotation.time <= x1;
+                  })
+                  .slice()
+                  .sort((a, b) => a.time - b.time || a.id - b.id);
+
+                for (const annotation of visible) {
+                  if (annotation.box) continue;
+                  if (annotation.endTime === null || !(annotation.endTime > annotation.time)) continue;
+                  const left = Math.max(0, xOfAnn(annotation.time));
+                  const right = Math.min(width, xOfAnn(annotation.endTime));
+                  if (!(right > left)) continue;
+                  cx.save();
+                  cx.globalAlpha = 0.12;
+                  cx.fillStyle = annotation.color;
+                  cx.fillRect(left, 0, right - left, height);
+                  cx.restore();
+                }
+
+                for (const annotation of visible) {
+                  if (!annotation.box) continue;
+                  if (annotation.endTime === null || !(annotation.endTime > annotation.time)) continue;
+                  const left = Math.max(0, xOfAnn(annotation.time));
+                  const right = Math.min(width, xOfAnn(annotation.endTime));
+                  const top = Math.max(0, annotation.box.y0 * height);
+                  const bottom = Math.min(height, annotation.box.y1 * height);
+                  if (!(right > left) || !(bottom > top)) continue;
+                  cx.save();
+                  cx.globalAlpha = 0.1;
+                  cx.fillStyle = annotation.color;
+                  cx.fillRect(left, top, right - left, bottom - top);
+                  cx.restore();
+                  cx.strokeStyle = annotation.color;
+                  cx.lineWidth = 1.3;
+                  cx.setLineDash([4, 3]);
+                  cx.beginPath();
+                  cx.roundRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1), 3);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                }
+
+                for (const annotation of visible) {
+                  if (annotation.box) continue;
+                  const isRange = annotation.endTime !== null && annotation.endTime > annotation.time;
+                  const startX = xOfAnn(annotation.time);
+                  const endX = isRange ? xOfAnn(annotation.endTime as number) : startX;
+                  cx.strokeStyle = annotation.color;
+                  cx.lineWidth = 1.3;
+                  cx.setLineDash([4, 3]);
+                  for (const lineX of isRange ? [startX, endX] : [startX]) {
+                    if (lineX < 0 || lineX > width) continue;
+                    const px = Math.round(lineX) + 0.5;
+                    cx.beginPath();
+                    cx.moveTo(px, 0);
+                    cx.lineTo(px, height);
+                    cx.stroke();
+                  }
+                  cx.setLineDash([]);
+                }
+
+                cx.font = font;
+                const fitLabel = (text: string, maxWidth: number) => {
+                  const clean = text.replace(/\s+/g, " ").trim();
+                  if (cx.measureText(clean).width <= maxWidth) return clean;
+                  let out = clean;
+                  while (out.length > 1 && cx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1);
+                  return `${out}…`;
+                };
+                const occupied: { left: number; right: number; top: number; bottom: number }[] = [];
+                for (const annotation of visible) {
+                  const isRange = annotation.endTime !== null && annotation.endTime > annotation.time;
+                  const startX = xOfAnn(annotation.time);
+                  const endX = isRange ? xOfAnn(annotation.endTime as number) : startX;
+                  const leftX = Math.min(startX, endX);
+                  const rightX = Math.max(startX, endX);
+                  if (rightX < 0 || leftX > width) continue;
+                  const anchorX = Math.max(0, Math.min(width, leftX));
+                  const label = fitLabel(annotation.text, 220);
+                  const chipW = cx.measureText(label).width + 12;
+                  const desiredLeft = annotation.box
+                    ? Math.max(3, Math.min(width - chipW - 3, anchorX + 4))
+                    : Math.max(3, Math.min(width - chipW - 3, anchorX + 6));
+                  let top = annotation.box
+                    ? Math.max(3, Math.min(height - 21, annotation.box.y0 * height + 4))
+                    : 4;
+                  for (let row = 0; row < 14; row++) {
+                    if (top + 18 > height - 3) {
+                      top = Math.max(3, height - 21);
+                      break;
+                    }
+                    const overlaps = occupied.some(
+                      (o) =>
+                        !(
+                          desiredLeft + chipW < o.left - 2 ||
+                          desiredLeft > o.right + 2 ||
+                          top + 18 < o.top - 2 ||
+                          top > o.bottom + 2
+                        ),
+                    );
+                    if (!overlaps) break;
+                    top += 21;
+                  }
+                  occupied.push({ left: desiredLeft, right: desiredLeft + chipW, top, bottom: top + 18 });
+                  chipAt(label, desiredLeft, top, annotation.color);
                 }
               }
 

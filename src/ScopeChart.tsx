@@ -13,6 +13,7 @@ import {
   sampleChannel,
   store,
   zoomRange,
+  type AnnotationState,
   type CursorLine,
   type MeasureState,
 } from "./scopeData";
@@ -25,12 +26,14 @@ import {
 } from "./scope/constants";
 import { drawScopeOverlay, drawSharedXAxis, drawWaveLanes } from "./scope/draw";
 import {
+  buildAnnotationLabel,
   buildCursorLabel,
   buildHoverInfo,
   buildMarkerLabel,
   hitTestMeasurement,
   hitsWaveformEnvelope,
 } from "./scope/labels";
+import { annotationTimeLabel, hitTestAnnotation } from "./scope/annotations";
 import {
   buildChannelLanes,
   buildLaneEntries,
@@ -45,11 +48,36 @@ import {
   totalLaneHeight,
 } from "./scope/model";
 import type { HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
+import { Hint, Icon } from "./ui/Icon";
 
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
 const formatStatVoltage = (value: number | undefined) =>
   Number.isFinite(value) ? (value as number).toFixed(3) : "—";
+
+const annotationPanelButtonStyle = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 4,
+  paddingLeft: 8,
+  paddingRight: 8,
+  paddingTop: 4,
+  paddingBottom: 4,
+  borderRadius: 7,
+  borderWidth: 1,
+  borderColor: "rgba(127,127,127,0.18)",
+  backgroundColor: "rgba(127,127,127,0.06)",
+  cursor: "pointer" as const,
+};
+
+const annotationPanelIconButtonStyle = {
+  width: 26,
+  height: 24,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+  borderRadius: 6,
+  cursor: "pointer" as const,
+};
 
 export interface ScopeChartProps {
   groups: Signal<number[][]>;
@@ -59,7 +87,15 @@ export interface ScopeChartProps {
   channelNames: Accessor<string[]>;
   view: Signal<[number, number] | null>;
   measurement: Signal<MeasureState>;
+  annotations: Signal<AnnotationState>;
+  annotationsOpen: Accessor<boolean>;
+  onAddAnnotation: (time: number, endTime?: number | null) => void;
+  onAddBoxAnnotation: (time: number, endTime: number, y0: number, y1: number) => void;
+  onEditAnnotation: (id: number) => void;
+  onDeleteAnnotation: (id: number) => void;
+  onClearAnnotations: () => void;
   autoRange: Accessor<boolean>;
+  boxAnnotate: Signal<boolean>;
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
 }
@@ -357,15 +393,41 @@ export function ScopeChart(props: ScopeChartProps) {
 
   const openMeasureMenu = (x: number, y: number, at: { x: number; y: number }) => {
     const state = props.measurement();
+    const [x0, x1] = currentRange();
+    const span = x1 - x0;
+    const time = span > 0 && plotWidth > 0 ? xToTime(x, plotWidth) : 0;
+    const annotationHit = hitTestAnnotation({
+      x,
+      y,
+      plotWidth,
+      plotHeight,
+      state: props.annotations(),
+      x0,
+      x1,
+    });
     const items: MenuItem[] = [
       { label: "添加 X 光标线（时间）", onSelect: () => addCursorLine("x", x, y) },
       { label: "添加 Y 光标线（电压）", onSelect: () => addCursorLine("y", x, y) },
+      { type: "separator" },
+      { label: "添加文字标注…", onSelect: () => props.onAddAnnotation(time, null) },
+      { label: "添加区间标注（当前视图）…", onSelect: () => props.onAddAnnotation(x0, x1) },
+      { label: "添加框选标注（拖动选择区域）…", onSelect: () => props.boxAnnotate.set(true) },
     ];
+    if (annotationHit) {
+      items.push(
+        { type: "separator" },
+        { label: `编辑标注：${annotationHit.text}`, onSelect: () => props.onEditAnnotation(annotationHit.id) },
+        { label: `删除标注：${annotationHit.text}`, onSelect: () => props.onDeleteAnnotation(annotationHit.id) },
+      );
+    }
     if (state.lines.length > 0) {
       items.push({ type: "separator" });
       for (const line of state.lines) {
         items.push({ label: `删除 ${line.label}`, onSelect: () => removeCursorLine(line.id) });
       }
+    }
+    if (props.annotations().items.length > 0) {
+      items.push({ type: "separator" }, { label: "清除全部标注", onSelect: () => props.onClearAnnotations() });
     }
     items.push({ type: "separator" }, { label: "清除全部标记", onSelect: () => props.measurement.set(emptyMeasureState()) });
     void Menu.popup(items, at).catch(() => {});
@@ -387,7 +449,7 @@ export function ScopeChart(props: ScopeChartProps) {
 
   const onGrant = (e: GestureResponderEvent) => {
     cancelViewAnimation();
-    if (props.boxZoom() || e.modifiers.shift) {
+    if (props.boxAnnotate() || props.boxZoom() || e.modifiers.shift) {
       if (!(plotWidth > 0) || !(plotHeight > 0)) return false;
       const x = Math.min(plotWidth, Math.max(0, e.locationX));
       const y = Math.min(plotHeight, Math.max(0, e.locationY));
@@ -466,6 +528,21 @@ export function ScopeChart(props: ScopeChartProps) {
     if (!applyBox || !box || !(plotWidth > 0)) return;
     const left = Math.min(box.x0, box.x1);
     const right = Math.max(box.x0, box.x1);
+    const top = Math.min(box.y0, box.y1);
+    const bottom = Math.max(box.y0, box.y1);
+    if (props.boxAnnotate()) {
+      if (right - left < 6 || bottom - top < 6 || !(plotHeight > 0)) return;
+      const [x0, x1] = currentRange();
+      const span = x1 - x0;
+      if (!(span > 0)) return;
+      const t1 = x0 + (left / plotWidth) * span;
+      const t2 = x0 + (right / plotWidth) * span;
+      const y0 = Math.max(0, Math.min(1, top / plotHeight));
+      const y1 = Math.max(0, Math.min(1, bottom / plotHeight));
+      props.boxAnnotate.set(false);
+      props.onAddBoxAnnotation(Math.min(t1, t2), Math.max(t1, t2), y0, y1);
+      return;
+    }
     if (right - left < 6) return;
     const [x0, x1] = currentRange();
     const span = x1 - x0;
@@ -603,9 +680,15 @@ export function ScopeChart(props: ScopeChartProps) {
     return buildMarkerLabel(props.measurement(), channelLanes(), x0, x1);
   });
 
+  const annotationLabel = computed(() => {
+    if (!meta()) return "";
+    const [x0, x1] = currentRange();
+    return buildAnnotationLabel(props.annotations(), x0, x1);
+  });
+
   const cursorLabel = computed(() => {
     const [x0, x1] = currentRange();
-    return buildCursorLabel(lanes(), meta() !== null, x0, x1, hoverInfo(), markerLabel());
+    return buildCursorLabel(lanes(), meta() !== null, x0, x1, hoverInfo(), markerLabel(), annotationLabel());
   });
 
   const onLaneGrant = (laneIndex: number, e: GestureResponderEvent) => {
@@ -743,6 +826,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (g === "xLine") return "col-resize";
     if (g === "yLine") return "row-resize";
     if (g === "xArrow" || g === "yArrow") return "move";
+    if (props.boxAnnotate()) return "crosshair";
     if (props.boxZoom()) return "crosshair";
     const hit = hoverHit();
     if (hit === "xLine") return "col-resize";
@@ -1068,6 +1152,7 @@ export function ScopeChart(props: ScopeChartProps) {
                 theme,
                 meta,
                 measurement: () => props.measurement(),
+                annotations: () => props.annotations(),
                 displayRange,
                 currentRange,
                 channelLanes,
@@ -1183,6 +1268,228 @@ export function ScopeChart(props: ScopeChartProps) {
               </View>
             </Scroll>
           )}
+        </View>
+      </If>
+
+      <If when={props.annotationsOpen()}>
+        <View
+          testID="annotation-panel"
+          class="bg-card border border-border shadow-lg"
+          style={{
+            position: "absolute",
+            right: 10,
+            top: 10,
+            width: 318,
+            maxHeight: 420,
+            flexDirection: "column",
+            gap: 7,
+            paddingLeft: 10,
+            paddingRight: 10,
+            paddingTop: 9,
+            paddingBottom: 9,
+            borderRadius: 10,
+            overflow: "hidden",
+            zIndex: 10,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700", color: token("card-foreground") }}>
+                标注
+              </Text>
+              <Text
+                testID="annotation-count"
+                class="text-muted-foreground"
+                style={{ fontSize: 10, fontWeight: "600", color: token("muted-foreground") }}
+              >
+                {`${props.annotations().items.length} 条`}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <View
+                role="button"
+                testID="annotation-add"
+                accessibilityLabel="添加文字标注"
+                tooltip={<Hint label="在当前视图中心添加文字标注" />}
+                onPress={() => {
+                  const [x0, x1] = currentRange();
+                  props.onAddAnnotation((x0 + x1) / 2, null);
+                }}
+                style={annotationPanelButtonStyle}
+                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Icon name="note" size={12} color="foreground" />
+                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
+                  文字
+                </Text>
+              </View>
+              <View
+                role="button"
+                testID="annotation-add-box"
+                accessibilityLabel="画框标注"
+                accessibilityState={{ selected: props.boxAnnotate() }}
+                tooltip={<Hint label={props.boxAnnotate() ? "取消画框标注" : "拖动框选区域添加框选标注"} />}
+                onPress={() => props.boxAnnotate.set(!props.boxAnnotate())}
+                style={{
+                  ...annotationPanelButtonStyle,
+                  borderColor: props.boxAnnotate() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                  backgroundColor: props.boxAnnotate() ? "rgba(59,130,246,0.16)" : "rgba(127,127,127,0.06)",
+                }}
+                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Icon name="box" size={12} color="foreground" />
+                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
+                  画框
+                </Text>
+              </View>
+              <View
+                role="button"
+                testID="annotation-add-range"
+                accessibilityLabel="添加区间标注"
+                tooltip={<Hint label="用当前视图范围添加区间标注" />}
+                onPress={() => {
+                  const [x0, x1] = currentRange();
+                  props.onAddAnnotation(x0, x1);
+                }}
+                style={annotationPanelButtonStyle}
+                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Icon name="box" size={12} color="foreground" />
+                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
+                  区间
+                </Text>
+              </View>
+            </View>
+          </View>
+
+              {props.annotations().items.length === 0 ? (
+                <Text
+                  testID="annotation-empty"
+                  class="text-muted-foreground"
+                  style={{ fontSize: 11, lineHeight: 17, color: token("muted-foreground") }}
+                >
+                  右键波形添加文字标注，或创建区间/框选标注。
+                </Text>
+          ) : (
+            <Scroll style={{ maxHeight: 330 }}>
+              <View style={{ flexDirection: "column", gap: 2 }}>
+                <Each of={props.annotations().items} key={(annotation) => annotation.id}>
+                  {(annotation) => {
+                    const a = annotation();
+                    return (
+                      <View
+                        testID={`annotation-item-${a.id}`}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 7,
+                          paddingTop: 5,
+                          paddingBottom: 5,
+                          borderBottomWidth: 1,
+                          borderBottomColor: "rgba(127,127,127,0.14)",
+                        }}
+                      >
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: a.color }} />
+                        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                          <Text
+                            testID={`annotation-text-${a.id}`}
+                            class="text-foreground"
+                            style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}
+                          >
+                            {a.text}
+                          </Text>
+                          <Text
+                            testID={`annotation-time-${a.id}`}
+                            class="text-muted-foreground"
+                            style={{ fontSize: 10, color: token("muted-foreground") }}
+                          >
+                            {annotationTimeLabel(a, currentRange()[1] - currentRange()[0])}
+                          </Text>
+                        </View>
+                        <View
+                          role="button"
+                          testID={`annotation-edit-${a.id}`}
+                          accessibilityLabel={`编辑标注 ${a.text}`}
+                          tooltip={<Hint label="编辑标注" />}
+                          onPress={() => props.onEditAnnotation(a.id)}
+                          style={annotationPanelIconButtonStyle}
+                          hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+                          activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                        >
+                          <Icon name="rename" size={13} color="foreground" />
+                        </View>
+                        <View
+                          role="button"
+                          testID={`annotation-delete-${a.id}`}
+                          accessibilityLabel={`删除标注 ${a.text}`}
+                          tooltip={<Hint label="删除标注" />}
+                          onPress={() => props.onDeleteAnnotation(a.id)}
+                          style={annotationPanelIconButtonStyle}
+                          hoverStyle={{ backgroundColor: "rgba(220,38,38,0.14)" }}
+                          activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+                        >
+                          <Icon name="trash" size={13} color="foreground" />
+                        </View>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+          )}
+        </View>
+      </If>
+
+      <If when={props.boxAnnotate()}>
+        <View
+          testID="box-annotate-hint"
+          style={{
+            position: "absolute",
+            left: 10,
+            top: 10,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 10,
+            paddingRight: 7,
+            paddingTop: 5,
+            paddingBottom: 5,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: "rgba(59,130,246,0.35)",
+            backgroundColor: "rgba(59,130,246,0.14)",
+            zIndex: 11,
+          }}
+        >
+          <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
+            拖动框选要标注的区域
+          </Text>
+          <View
+            role="button"
+            testID="box-annotate-cancel"
+            accessibilityLabel="取消框选标注"
+            onPress={() => props.boxAnnotate.set(false)}
+            style={{
+              paddingLeft: 7,
+              paddingRight: 7,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 5,
+              borderWidth: 1,
+              borderColor: "rgba(127,127,127,0.2)",
+              backgroundColor: "rgba(127,127,127,0.08)",
+              cursor: "pointer",
+            }}
+            hoverStyle={{ backgroundColor: "rgba(127,127,127,0.16)" }}
+            activeStyle={{ opacity: 0.72 }}
+          >
+            <Text class="text-foreground" style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+              取消
+            </Text>
+          </View>
         </View>
       </If>
     </View>
