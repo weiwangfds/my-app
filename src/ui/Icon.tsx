@@ -1,0 +1,237 @@
+import { Canvas, Text } from "nsh";
+import { Tooltip } from "nsh/base";
+import { resolveTheme } from "nsh-o11y";
+
+export type IconName =
+  | "light"
+  | "dark"
+  | "system"
+  | "separate"
+  | "merge"
+  | "auto"
+  | "box"
+  | "measure"
+  | "reset"
+  | "back"
+  | "rename"
+  | "tag"
+  | "trash"
+  | "refresh";
+
+export interface IconProps {
+  name: IconName;
+  size?: number;
+  color?: "foreground" | "muted" | "inverse";
+}
+
+export function Icon(props: IconProps) {
+  const size = props.size ?? 16;
+  return (
+    <Canvas
+      style={{ width: size, height: size, pointerEvents: "none" }}
+      draw={(cx, { width, height }) => {
+        const t = resolveTheme(undefined, "system-ui", 11);
+        const color = props.color === "inverse" ? "#ffffff" : props.color === "muted" ? t.muted : t.text;
+        const unit = Math.min(width, height) / 16;
+        cx.save();
+        cx.scale(unit, unit);
+        cx.strokeStyle = color;
+        cx.fillStyle = color;
+        cx.lineWidth = 1.45;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        const stroke = () => cx.stroke();
+        const line = (x1: number, y1: number, x2: number, y2: number) => {
+          cx.beginPath();
+          cx.moveTo(x1, y1);
+          cx.lineTo(x2, y2);
+          stroke();
+        };
+        switch (props.name) {
+          case "light": {
+            cx.beginPath();
+            cx.arc(8, 8, 2.7, 0, Math.PI * 2);
+            stroke();
+            for (let i = 0; i < 8; i++) {
+              const a = (i * Math.PI) / 4;
+              line(8 + Math.cos(a) * 4.7, 8 + Math.sin(a) * 4.7, 8 + Math.cos(a) * 6.6, 8 + Math.sin(a) * 6.6);
+            }
+            break;
+          }
+          case "dark": {
+            cx.beginPath();
+            cx.moveTo(10.4, 2.3);
+            cx.bezierCurveTo(6.5, 2.7, 3.7, 5.7, 3.7, 9.1);
+            cx.bezierCurveTo(3.7, 12.3, 6.3, 14.5, 9.3, 14.5);
+            cx.bezierCurveTo(11.3, 14.5, 13.2, 13.4, 14.2, 11.7);
+            cx.bezierCurveTo(10.5, 12.3, 7.4, 9.8, 7.4, 6.8);
+            cx.bezierCurveTo(7.4, 4.7, 8.5, 3.2, 10.4, 2.3);
+            cx.closePath();
+            cx.fill();
+            break;
+          }
+          case "system": {
+            cx.beginPath();
+            cx.roundRect(1.8, 2.6, 12.4, 8.8, 1.4);
+            stroke();
+            line(8, 11.4, 8, 13.7);
+            line(5.2, 13.8, 10.8, 13.8);
+            break;
+          }
+          case "separate": {
+            cx.beginPath();
+            cx.roundRect(2, 2, 12, 3, 1);
+            stroke();
+            cx.beginPath();
+            cx.roundRect(2, 6.5, 12, 3, 1);
+            stroke();
+            cx.beginPath();
+            cx.roundRect(2, 11, 12, 3, 1);
+            stroke();
+            break;
+          }
+          case "merge": {
+            cx.beginPath();
+            cx.moveTo(2.2, 3);
+            cx.lineTo(6.4, 3);
+            cx.lineTo(10.2, 6.4);
+            cx.lineTo(13.8, 6.4);
+            cx.moveTo(2.2, 13);
+            cx.lineTo(6.4, 13);
+            cx.lineTo(10.2, 9.6);
+            cx.lineTo(13.8, 9.6);
+            stroke();
+            break;
+          }
+          case "auto": {
+            line(2.3, 2.8, 13.7, 2.8);
+            line(2.3, 13.2, 13.7, 13.2);
+            cx.beginPath();
+            cx.moveTo(8, 4.2);
+            cx.lineTo(8, 11.8);
+            cx.moveTo(5.9, 6.3);
+            cx.lineTo(8, 4.2);
+            cx.lineTo(10.1, 6.3);
+            cx.moveTo(5.9, 9.7);
+            cx.lineTo(8, 11.8);
+            cx.lineTo(10.1, 9.7);
+            stroke();
+            break;
+          }
+          case "box": {
+            cx.setLineDash([2.1, 1.7]);
+            cx.beginPath();
+            cx.roundRect(2.2, 3, 11.6, 10, 1.2);
+            stroke();
+            cx.setLineDash([]);
+            line(5.5, 8, 10.5, 8);
+            line(8, 5.5, 8, 10.5);
+            break;
+          }
+          case "measure": {
+            cx.beginPath();
+            cx.roundRect(1.8, 4.4, 12.4, 7.2, 1.3);
+            stroke();
+            line(4.7, 4.4, 4.7, 7.4);
+            line(7.4, 4.4, 7.4, 6.4);
+            line(10.1, 4.4, 10.1, 7.4);
+            break;
+          }
+          case "reset": {
+            cx.beginPath();
+            cx.arc(8, 8, 4.9, -Math.PI * 0.25, Math.PI * 1.25);
+            stroke();
+            cx.beginPath();
+            cx.moveTo(9.7, 1.7);
+            cx.lineTo(11.7, 4.1);
+            cx.lineTo(8.7, 5.1);
+            cx.stroke();
+            break;
+          }
+          case "back": {
+            line(13, 8, 3.4, 8);
+            cx.beginPath();
+            cx.moveTo(7.2, 4.2);
+            cx.lineTo(3.4, 8);
+            cx.lineTo(7.2, 11.8);
+            stroke();
+            break;
+          }
+          case "rename": {
+            cx.beginPath();
+            cx.moveTo(2.6, 13.4);
+            cx.lineTo(3.4, 10.1);
+            cx.lineTo(10.6, 2.9);
+            cx.lineTo(13.1, 5.4);
+            cx.lineTo(5.9, 12.6);
+            cx.closePath();
+            stroke();
+            line(9.5, 4, 12, 6.5);
+            break;
+          }
+          case "tag": {
+            cx.beginPath();
+            cx.moveTo(2.4, 7.6);
+            cx.lineTo(2.4, 2.7);
+            cx.lineTo(7.3, 2.7);
+            cx.lineTo(13.5, 8.9);
+            cx.lineTo(8.7, 13.7);
+            cx.closePath();
+            stroke();
+            cx.beginPath();
+            cx.arc(5.1, 5.2, 1.05, 0, Math.PI * 2);
+            cx.fill();
+            break;
+          }
+          case "trash": {
+            line(2.8, 4.1, 13.2, 4.1);
+            line(6.1, 4.1, 6.1, 2.5);
+            line(9.9, 4.1, 9.9, 2.5);
+            cx.beginPath();
+            cx.moveTo(4.3, 4.4);
+            cx.lineTo(4.9, 13.4);
+            cx.lineTo(11.1, 13.4);
+            cx.lineTo(11.7, 4.4);
+            stroke();
+            line(6.7, 6.2, 6.9, 11.5);
+            line(9.3, 6.2, 9.1, 11.5);
+            break;
+          }
+          case "refresh": {
+            cx.beginPath();
+            cx.arc(8, 8, 4.9, -Math.PI * 0.35, Math.PI * 1.35);
+            stroke();
+            cx.beginPath();
+            cx.moveTo(11.4, 2.4);
+            cx.lineTo(12.2, 5.4);
+            cx.lineTo(9.2, 5.7);
+            stroke();
+            break;
+          }
+        }
+        cx.restore();
+      }}
+    />
+  );
+}
+
+export function Hint(props: { label: string }) {
+  return (
+    <Tooltip
+      placement="top"
+      delay={350}
+      class="bg-card border border-border shadow-lg"
+      style={{
+        paddingLeft: 8,
+        paddingRight: 8,
+        paddingTop: 4,
+        paddingBottom: 4,
+        borderRadius: 6,
+      }}
+    >
+      <Text class="text-card-foreground" style={{ fontSize: 11, fontWeight: "500" }}>
+        {props.label}
+      </Text>
+    </Tooltip>
+  );
+}

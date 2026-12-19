@@ -33,6 +33,30 @@ export const segmentButtonStyle = {
   justifyContent: "center" as const,
 };
 
+export const iconButtonStyle = {
+  width: 32,
+  height: 30,
+  paddingLeft: 0,
+  paddingRight: 0,
+  paddingTop: 0,
+  paddingBottom: 0,
+  borderRadius: 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
+export const iconSegmentButtonStyle = {
+  width: 30,
+  height: 26,
+  paddingLeft: 0,
+  paddingRight: 0,
+  paddingTop: 0,
+  paddingBottom: 0,
+  borderRadius: 7,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
 export const CHANNEL_IDS = CHANNELS.map((_, index) => index);
 export const CHANNEL_NAMES_KEY = "channel-names";
 export const AUTO_RANGE_KEY = "auto-range";

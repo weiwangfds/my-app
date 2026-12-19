@@ -1,12 +1,13 @@
-import { setColorScheme, signal, Storage, Text, View } from "nsh";
+import { setColorScheme, signal, Storage, View } from "nsh";
+import { Hint, Icon, type IconName } from "./ui/Icon";
 
 export type AppearanceMode = "light" | "dark" | "system";
 
 const APPEARANCE_KEY = "appearance-mode";
-const APPEARANCE_OPTIONS: { value: AppearanceMode; label: string }[] = [
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-  { value: "system", label: "系统" },
+const APPEARANCE_OPTIONS: { value: AppearanceMode; label: string; tooltip: string; icon: IconName }[] = [
+  { value: "light", label: "浅色", tooltip: "浅色主题", icon: "light" },
+  { value: "dark", label: "深色", tooltip: "深色主题", icon: "dark" },
+  { value: "system", label: "系统", tooltip: "跟随系统主题", icon: "system" },
 ];
 
 export const appearanceMode = signal<AppearanceMode>("system");
@@ -55,13 +56,14 @@ export function ThemeToggle() {
               testID={`theme-${item.value}`}
               accessibilityLabel={`使用${item.label}主题`}
               accessibilityState={{ selected: active() }}
+              tooltip={<Hint label={item.tooltip} />}
               onPress={() => setAppearanceMode(item.value)}
               class={active() ? "bg-primary" : "bg-transparent"}
               style={{
-                paddingLeft: 9,
-                paddingRight: 9,
-                paddingTop: 5,
-                paddingBottom: 5,
+                width: 28,
+                height: 28,
+                alignItems: "center",
+                justifyContent: "center",
                 borderRadius: 7,
                 cursor: "pointer",
                 transitionProperty: "all",
@@ -71,12 +73,7 @@ export function ThemeToggle() {
               hoverStyle={active() ? undefined : { backgroundColor: "rgba(127,127,127,0.1)" }}
               activeStyle={{ opacity: 0.75, transform: "scale(0.97)" }}
             >
-              <Text
-                class={active() ? "text-primary-foreground" : "text-muted-foreground"}
-                style={{ fontSize: 11, fontWeight: "600" }}
-              >
-                {item.label}
-              </Text>
+              <Icon name={item.icon} size={15} color={active() ? "inverse" : "muted"} />
             </View>
           );
         }}

@@ -1,9 +1,10 @@
-import { computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, View } from "nsh";
+import { computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { basename } from "path";
 import { ThemeToggle } from "./appearance";
 import { ScopeChart } from "./ScopeChart";
+import { Hint, Icon } from "./ui/Icon";
 import {
   CHANNELS,
   emptyMeasureState,
@@ -19,7 +20,8 @@ import {
   CHANNEL_NAMES_KEY,
   LANE_TRANSITION,
   buttonStyle,
-  segmentButtonStyle,
+  iconButtonStyle,
+  iconSegmentButtonStyle,
   segmentedStyle,
 } from "./viewer/config";
 import {
@@ -229,12 +231,10 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               role="button"
               testID="back-home"
               accessibilityLabel="返回文件列表"
+              tooltip={<Hint label="返回文件列表" />}
               onPress={props.onBack}
               style={{
-                ...buttonStyle,
-                minWidth: 44,
-                paddingLeft: 10,
-                paddingRight: 10,
+                ...iconButtonStyle,
                 borderWidth: 1,
                 borderColor: "rgba(127,127,127,0.18)",
                 backgroundColor: "rgba(127,127,127,0.07)",
@@ -246,9 +246,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
-              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-                ← 文件列表
-              </Text>
+              <Icon name="back" size={16} />
             </View>
             <View style={{ width: 4, height: 22, borderRadius: 2, backgroundColor: "#3b82f6" }} />
             <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
@@ -270,85 +268,79 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               }}
             >
               <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#10b981" }} />
-              <Text testID="dataset-info" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Text testID="dataset-info" class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
                 {datasetInfo()}
               </Text>
             </View>
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>显示</Text>
-              <View style={{ ...segmentedStyle }}>
-                <View
-                  role="button"
-                  testID="mode-separate"
-                  accessibilityLabel="全部分开显示"
-                  onPress={separateAll}
-                  style={{
-                    ...segmentButtonStyle,
-                    cursor: "pointer",
-                    transitionProperty: "all",
-                    transitionDuration: 140,
-                    transitionTimingFunction: "ease-out",
-                    backgroundColor: allSeparate() ? "#3b82f6" : "transparent",
-                  }}
-                  hoverStyle={{ opacity: 0.86 }}
-                  activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: allSeparate() ? "#ffffff" : undefined }}>
-                    分开
-                  </Text>
-                </View>
-                <View
-                  role="button"
-                  testID="mode-merged"
-                  accessibilityLabel="全部合并显示"
-                  onPress={mergeAll}
-                  style={{
-                    ...segmentButtonStyle,
-                    cursor: "pointer",
-                    transitionProperty: "all",
-                    transitionDuration: 140,
-                    transitionTimingFunction: "ease-out",
-                    backgroundColor: allMerged() ? "#3b82f6" : "transparent",
-                  }}
-                  hoverStyle={{ opacity: 0.86 }}
-                  activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: allMerged() ? "#ffffff" : undefined }}>
-                    合并
-                  </Text>
-                </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <View style={{ ...segmentedStyle }}>
+              <View
+                role="button"
+                testID="mode-separate"
+                accessibilityLabel="全部分开显示"
+                accessibilityState={{ selected: allSeparate() }}
+                tooltip={<Hint label="分开显示" />}
+                onPress={separateAll}
+                style={{
+                  ...iconSegmentButtonStyle,
+                  cursor: "pointer",
+                  transitionProperty: "all",
+                  transitionDuration: 140,
+                  transitionTimingFunction: "ease-out",
+                  backgroundColor: allSeparate() ? "#3b82f6" : "transparent",
+                }}
+                hoverStyle={{ opacity: 0.86 }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Icon name="separate" size={15} color={allSeparate() ? "inverse" : "foreground"} />
+              </View>
+              <View
+                role="button"
+                testID="mode-merged"
+                accessibilityLabel="全部合并显示"
+                accessibilityState={{ selected: allMerged() }}
+                tooltip={<Hint label="合并显示" />}
+                onPress={mergeAll}
+                style={{
+                  ...iconSegmentButtonStyle,
+                  cursor: "pointer",
+                  transitionProperty: "all",
+                  transitionDuration: 140,
+                  transitionTimingFunction: "ease-out",
+                  backgroundColor: allMerged() ? "#3b82f6" : "transparent",
+                }}
+                hoverStyle={{ opacity: 0.86 }}
+                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+              >
+                <Icon name="merge" size={15} color={allMerged() ? "inverse" : "foreground"} />
               </View>
             </View>
 
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>量程</Text>
-              <View style={{ ...segmentedStyle }}>
-                <View
-                  role="button"
-                  testID="auto-range"
-                  accessibilityLabel={autoRange() ? "关闭自动量程" : "开启自动量程"}
-                  accessibilityState={{ selected: autoRange() }}
-                  onPress={toggleAutoRange}
-                  style={{
-                    ...segmentButtonStyle,
-                    minWidth: 52,
-                    cursor: "pointer",
-                    transitionProperty: "all",
-                    transitionDuration: 140,
-                    transitionTimingFunction: "ease-out",
-                    backgroundColor: autoRange() ? "#3b82f6" : "transparent",
-                  }}
-                  hoverStyle={{ opacity: 0.86 }}
-                  activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: "700", color: autoRange() ? "#ffffff" : undefined }}>
-                    AUTO
-                  </Text>
-                </View>
-              </View>
+            <View
+              role="button"
+              testID="auto-range"
+              accessibilityLabel={autoRange() ? "关闭自动量程" : "开启自动量程"}
+              accessibilityState={{ selected: autoRange() }}
+              tooltip={<Hint label={autoRange() ? "关闭自动量程" : "开启自动量程"} />}
+              onPress={toggleAutoRange}
+              style={{
+                ...iconButtonStyle,
+                borderWidth: 1,
+                borderColor: autoRange() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: autoRange() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+              }}
+              hoverStyle={{
+                backgroundColor: autoRange() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Icon name="auto" size={15} color={autoRange() ? "inverse" : "foreground"} />
             </View>
 
             <View
@@ -356,10 +348,10 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               testID="box-zoom"
               accessibilityLabel={boxZoom() ? "退出框选放大" : "框选放大"}
               accessibilityState={{ selected: boxZoom() }}
+              tooltip={<Hint label={boxZoom() ? "退出框选放大" : "框选放大"} />}
               onPress={() => boxZoom.set(!boxZoom())}
               style={{
-                ...buttonStyle,
-                minWidth: 52,
+                ...iconButtonStyle,
                 cursor: "pointer",
                 transitionProperty: "all",
                 transitionDuration: 140,
@@ -373,26 +365,17 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: "600",
-                  color: boxZoom() ? "#ffffff" : undefined,
-                }}
-                class="text-foreground"
-              >
-                框选
-              </Text>
+              <Icon name="box" size={15} color={boxZoom() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
               testID="stats-toggle"
               accessibilityLabel={statsOpen() ? "隐藏自动测量" : "显示自动测量"}
               accessibilityState={{ selected: statsOpen() }}
+              tooltip={<Hint label={statsOpen() ? "隐藏自动测量" : "自动测量"} />}
               onPress={() => statsOpen.set(!statsOpen())}
               style={{
-                ...buttonStyle,
-                minWidth: 52,
+                ...iconButtonStyle,
                 cursor: "pointer",
                 transitionProperty: "all",
                 transitionDuration: 140,
@@ -406,29 +389,20 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: "600",
-                  color: statsOpen() ? "#ffffff" : undefined,
-                }}
-                class="text-foreground"
-              >
-                测量
-              </Text>
+              <Icon name="measure" size={15} color={statsOpen() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
               testID="view-reset"
               accessibilityLabel="重置视图"
+              tooltip={<Hint label="重置视图" />}
               onPress={() => {
                 view.set(null);
                 measurement.set(emptyMeasureState());
                 boxZoom.set(false);
               }}
               style={{
-                ...buttonStyle,
-                minWidth: 52,
+                ...iconButtonStyle,
                 cursor: "pointer",
                 transitionProperty: "all",
                 transitionDuration: 140,
@@ -440,7 +414,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               hoverStyle={{ backgroundColor: "rgba(127,127,127,0.16)" }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
-              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>重置</Text>
+              <Icon name="reset" size={15} />
             </View>
             <ThemeToggle />
           </View>
@@ -558,6 +532,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                       style={{
                         fontSize: 12,
                         fontWeight: "500",
+                        color: token("foreground"),
                         opacity: visibleChannels()[idx] ? 0.82 : 0.42,
                       }}
                     >
@@ -573,12 +548,11 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             testID="channel-merge"
             accessibilityLabel={mergeMode() ? "退出合并模式" : "合并通道"}
             accessibilityState={{ selected: mergeMode() }}
+            tooltip={<Hint label={mergeMode() ? "退出合并模式" : "合并通道"} />}
             onPress={toggleMergeMode}
             style={{
-              paddingLeft: 10,
-              paddingRight: 10,
-              paddingTop: 5,
-              paddingBottom: 5,
+              ...iconButtonStyle,
+              height: 26,
               borderRadius: 8,
               borderWidth: 1,
               cursor: "pointer",
@@ -591,15 +565,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             hoverStyle={{ backgroundColor: mergeMode() ? "rgba(59,130,246,0.2)" : "rgba(127,127,127,0.14)" }}
             activeStyle={{ transform: "scale(0.97)" }}
           >
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: "600",
-                color: mergeMode() ? "#3b82f6" : undefined,
-              }}
-            >
-              {mergeMode() ? "退出合并" : "合并通道…"}
-            </Text>
+            <Icon name="merge" size={15} color={mergeMode() ? "inverse" : "foreground"} />
           </View>
           <If when={mergeMode()}>
             <View

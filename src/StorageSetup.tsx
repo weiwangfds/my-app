@@ -1,4 +1,4 @@
-import { createMotion, Image, motions, Text, View } from "nsh";
+import { createMotion, Image, motions, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../icon.svg";
 import { ThemeToggle } from "./appearance";
@@ -117,7 +117,7 @@ export function StorageSetup(props: StorageSetupProps) {
               borderRadius: 9,
             }}
           >
-            <Text class="text-destructive" style={{ fontSize: 12 }}>
+            <Text class="text-destructive" style={{ fontSize: 12, color: token("destructive") }}>
               {props.error}
             </Text>
           </View>

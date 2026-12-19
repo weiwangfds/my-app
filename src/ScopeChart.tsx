@@ -1,4 +1,4 @@
-import { Canvas, computed, effect, pixelRatio, Scroll, signal, Text, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
+import { Canvas, computed, effect, pixelRatio, Scroll, signal, Text, token, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { resolveTheme } from "nsh-o11y";
 import {
@@ -891,7 +891,7 @@ export function ScopeChart(props: ScopeChartProps) {
                               <Text
                                 testID={`channel-name-label-${channel()}`}
                                 class="text-muted-foreground"
-                                style={{ fontSize: many ? 9 : 10, fontWeight: "500" }}
+                                style={{ fontSize: many ? 9 : 10, fontWeight: "500", color: token("muted-foreground") }}
                               >
                                 {props.channelNames()[channel()] ?? ch.name}
                               </Text>
@@ -996,14 +996,14 @@ export function ScopeChart(props: ScopeChartProps) {
                   <Text
                     testID={`y-max-${idx() + 1}`}
                     class="text-muted-foreground"
-                    style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
+                    style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("muted-foreground") }}
                   >
                     {laneRangeText(idx(), "max")}
                   </Text>
                   <Text
                     testID={`y-min-${idx() + 1}`}
                     class="text-muted-foreground"
-                    style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}
+                    style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("muted-foreground") }}
                   >
                     {laneRangeText(idx(), "min")}
                   </Text>
@@ -1122,7 +1122,7 @@ export function ScopeChart(props: ScopeChartProps) {
             <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700" }}>
               自动测量
             </Text>
-            <Text testID="auto-measure-range" class="text-muted-foreground" style={{ fontSize: 10 }}>
+            <Text testID="auto-measure-range" class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
               {statsView()?.rangeLabel ?? ""}
             </Text>
           </View>
@@ -1161,17 +1161,17 @@ export function ScopeChart(props: ScopeChartProps) {
                           <Text style={{ fontSize: 11, fontWeight: "700", color: CHANNELS[r.channel].color }}>
                             {CHANNELS[r.channel].label}
                           </Text>
-                          <Text class="text-muted-foreground" style={{ fontSize: 10 }}>
+                          <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
                             {name}
                           </Text>
                         </View>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
                           {`Vpp ${formatStatVoltage(values[2])} · Vmax ${formatStatVoltage(values[1])} · Vmin ${formatStatVoltage(values[0])}`}
                         </Text>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
                           {`Mean ${formatStatVoltage(values[3])} · RMS ${formatStatVoltage(values[4])}`}
                         </Text>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
                           {`Freq ${formatFrequencyHz(values[5] ?? NaN)} · Duty ${
                             Number.isFinite(values[6]) ? `${(values[6] as number).toFixed(1)}%` : "—"
                           }`}
