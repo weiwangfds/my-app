@@ -1,37 +1,136 @@
-//! Offline event search over chunked `.wfm` ranges.
+//! Offline oscilloscope-style trigger search over chunked `.wfm` ranges.
 
 use super::WaveFile;
-use super::measure::{crossing_time, measure_channel, VBASE, VTOP};
+use super::measure;
 
-const MAX_EVENTS: usize = 500;
+const MAX_TRIGGERS: usize = 500;
 const MAX_SCAN_SAMPLES: usize = 2_000_000;
+const CONDITION_FIELDS: usize = 6;
 
-/// Search `[start, end)` for one event kind:
-/// 0 rising edge, 1 falling edge, 2 positive pulse, 3 negative pulse.
-///
-/// Returns `[truncated, time_us, width_us, time_us, width_us, ...]`.
-/// Edge events have width 0; pulse events start at the leading crossing.
-pub(super) fn search_events(
-    wave: &mut WaveFile,
+#[derive(Clone, Copy)]
+struct TriggerCondition {
     channel: usize,
+    mode: u8,
+    op1: u8,
+    value1: f32,
+    tolerance1: f32,
+    op2: u8,
+    value2: f32,
+    tolerance2: f32,
+}
+
+fn tolerance(value: f32) -> f32 {
+    1e-3 * value.abs().max(1.0)
+}
+
+fn clause_matches(op: u8, value: f32, tol: f32, sample: f32) -> bool {
+    if !sample.is_finite() {
+        return false;
+    }
+    match op {
+        0 => sample > value,
+        1 => sample < value,
+        2 => (sample - value).abs() <= tol,
+        _ => false,
+    }
+}
+
+fn condition_matches(condition: &TriggerCondition, previous: Option<f32>, current: f32) -> bool {
+    if !current.is_finite() {
+        return false;
+    }
+    match condition.mode {
+        0 => clause_matches(condition.op1, condition.value1, condition.tolerance1, current),
+        1 => previous.is_some_and(|prior| {
+            clause_matches(condition.op1, condition.value1, condition.tolerance1, prior)
+                && clause_matches(condition.op2, condition.value2, condition.tolerance2, current)
+        }),
+        _ => false,
+    }
+}
+
+fn single_trigger_time(
+    condition: &TriggerCondition,
+    previous: Option<f32>,
+    current: f32,
+    previous_time: f64,
+    time: f64,
+) -> f64 {
+    let (op, value) = if condition.mode == 1 {
+        (condition.op2, condition.value2)
+    } else {
+        (condition.op1, condition.value1)
+    };
+    if op == 2 {
+        return time;
+    }
+    if let Some(prior) = previous {
+        if prior.is_finite()
+            && current.is_finite()
+            && ((prior <= value && current > value) || (prior >= value && current < value))
+        {
+            return measure::crossing_time(previous_time, prior, time, current, value);
+        }
+    }
+    time
+}
+
+/// Search `[start, end)` for samples matching a trigger expression.
+///
+/// `conditions` is a flat list of 6-value records:
+/// `[channel, mode, op1, value1, op2, value2]` where `mode` is 0 (level:
+/// current sample satisfies op1/value1) or 1 (transition: previous sample
+/// satisfies op1/value1 and current sample satisfies op2/value2); `op` is
+/// 0 for `>`, 1 for `<`, 2 for `=`.
+///
+/// `logic` is 0 (all conditions / AND) or 1 (any condition / OR).
+/// Returns `[truncated, time_us, time_us, ...]`.
+pub(super) fn trigger_search(
+    wave: &mut WaveFile,
+    conditions_raw: &[f64],
+    logic: u8,
     start: usize,
     end: usize,
-    kind: u8,
 ) -> Result<Vec<f64>, String> {
     let mut out = vec![0.0];
-    let total = end.saturating_sub(start);
-    if total < 2 {
+    if conditions_raw.is_empty() || conditions_raw.len() % CONDITION_FIELDS != 0 {
         return Ok(out);
     }
-    let metrics = measure_channel(wave, channel, start, end)?;
-    let vtop = metrics[VTOP];
-    let vbase = metrics[VBASE];
-    if !vtop.is_finite() || !vbase.is_finite() || !(vtop > vbase) {
+    if end <= start {
         return Ok(out);
     }
-    let threshold = ((vtop + vbase) / 2.0) as f32;
+    let mut conditions = Vec::with_capacity(conditions_raw.len() / CONDITION_FIELDS);
+    for record in conditions_raw.chunks_exact(CONDITION_FIELDS) {
+        if !record.iter().all(|value| value.is_finite()) {
+            return Ok(out);
+        }
+        let channel = record[0] as usize;
+        if !wave.valid_channel(channel) {
+            return Ok(out);
+        }
+        let mode = if record[1].round() == 1.0 { 1 } else { 0 };
+        let op1 = record[2].round().clamp(0.0, 2.0) as u8;
+        let value1 = record[3] as f32;
+        let op2 = record[4].round().clamp(0.0, 2.0) as u8;
+        let value2 = record[5] as f32;
+        conditions.push(TriggerCondition {
+            channel,
+            mode,
+            op1,
+            value1,
+            tolerance1: tolerance(value1),
+            op2,
+            value2,
+            tolerance2: tolerance(value2),
+        });
+    }
+    if conditions.is_empty() {
+        return Ok(out);
+    }
+
+    let total = end - start;
     let stride = if total > MAX_SCAN_SAMPLES {
-        (total + MAX_SCAN_SAMPLES - 1) / MAX_SCAN_SAMPLES
+        total.div_ceil(MAX_SCAN_SAMPLES)
     } else {
         1
     };
@@ -41,21 +140,10 @@ pub(super) fn search_events(
     }
     let mut count = 0usize;
     let mut truncated = stride > 1;
-    let mut push_event = |time: f64, width: f64| -> bool {
-        if count >= MAX_EVENTS {
-            truncated = true;
-            return false;
-        }
-        out.push(time);
-        out.push(width);
-        count += 1;
-        true
-    };
-    let mut pos = start;
-    let mut previous_valid = false;
+    let mut previous_values: Vec<Option<f32>> = vec![None; conditions.len()];
+    let mut previous_combined = false;
     let mut previous_time = 0.0f64;
-    let mut previous_value = 0.0f32;
-    let mut active_pulse: Option<f64> = None;
+    let mut pos = start;
     'outer: while pos < end {
         let ci = pos / chunk_rows;
         let chunk_start = ci * chunk_rows;
@@ -68,64 +156,63 @@ pub(super) fn search_events(
         }
         let local_start = pos - chunk_start;
         let local_end = stop - chunk_start;
-        let values = wave.channel_values(ci, channel, local_start, local_end)?;
         let times = wave.time_values(ci, local_start, local_end)?;
-        let available = values.len().min(times.len());
+        let mut channels: Vec<Vec<f32>> = Vec::with_capacity(conditions.len());
+        let mut available = times.len();
+        for condition in &conditions {
+            let values = wave.channel_values(ci, condition.channel, local_start, local_end)?;
+            available = available.min(values.len());
+            channels.push(values);
+        }
         let mut index = 0usize;
         while index < available {
-            let value = values[index];
             let time = times[index];
-            if !value.is_finite() || !time.is_finite() {
-                previous_valid = false;
-                active_pulse = None;
+            if !time.is_finite() {
+                for slot in &mut previous_values {
+                    *slot = None;
+                }
+                previous_combined = false;
                 index += stride;
                 continue;
             }
-            if previous_valid {
-                let rising = previous_value <= threshold && value > threshold;
-                let falling = previous_value >= threshold && value < threshold;
-                if rising || falling {
-                    let crossing = crossing_time(previous_time, previous_value, time, value, threshold);
-                    match kind {
-                        0 => {
-                            if rising && !push_event(crossing, 0.0) {
-                                break 'outer;
-                            }
-                        }
-                        1 => {
-                            if falling && !push_event(crossing, 0.0) {
-                                break 'outer;
-                            }
-                        }
-                        2 => {
-                            if rising {
-                                active_pulse = Some(crossing);
-                            } else if falling {
-                                if let Some(start_time) = active_pulse.take() {
-                                    let width = crossing - start_time;
-                                    if width > 0.0 && !push_event(start_time, width) {
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                        }
-                        _ => {
-                            if falling {
-                                active_pulse = Some(crossing);
-                            } else if rising {
-                                if let Some(start_time) = active_pulse.take() {
-                                    let width = crossing - start_time;
-                                    if width > 0.0 && !push_event(start_time, width) {
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let mut all_match = true;
+            let mut any_match = false;
+            let mut first_prior: Option<f32> = None;
+            for (condition_index, condition) in conditions.iter().enumerate() {
+                if condition_index == 0 {
+                    first_prior = previous_values[0];
                 }
+                let current = channels[condition_index][index];
+                let matched = condition_matches(condition, previous_values[condition_index], current);
+                all_match &= matched;
+                any_match |= matched;
+                previous_values[condition_index] = if current.is_finite() {
+                    Some(current)
+                } else {
+                    None
+                };
             }
-            previous_valid = true;
-            previous_value = value;
+            let combined = if logic == 0 { all_match } else { any_match };
+            if combined && !previous_combined {
+                if count >= MAX_TRIGGERS {
+                    truncated = true;
+                    break 'outer;
+                }
+                let event_time = if conditions.len() == 1 {
+                    single_trigger_time(
+                        &conditions[0],
+                        first_prior,
+                        channels[0][index],
+                        previous_time,
+                        time,
+                    )
+                } else {
+                    time
+                };
+                out.push(event_time);
+                count += 1;
+            }
+            previous_combined = combined;
             previous_time = time;
             index += stride;
         }

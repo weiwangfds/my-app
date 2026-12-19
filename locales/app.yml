@@ -369,12 +369,12 @@ viewer.hideSpectrum:
 viewer.showSpectrum:
   en: "Show FFT spectrum"
   zh-CN: "显示 FFT 频谱"
-viewer.hideSearch:
-  en: "Hide event search"
-  zh-CN: "隐藏事件搜索"
-viewer.showSearch:
-  en: "Show event search"
-  zh-CN: "显示事件搜索"
+viewer.hideTrigger:
+  en: "Hide trigger search"
+  zh-CN: "隐藏事件触发"
+viewer.showTrigger:
+  en: "Show trigger search"
+  zh-CN: "显示事件触发"
 viewer.hideHistogram:
   en: "Hide amplitude histogram"
   zh-CN: "隐藏幅度直方图"
@@ -597,30 +597,45 @@ scope.panelResize:
 scope.popout:
   en: "Open in new window"
   zh-CN: "在新窗口打开"
-scope.search:
-  en: "Event Search"
-  zh-CN: "事件搜索"
-scope.searchKind:
-  en: "Event"
-  zh-CN: "事件"
-scope.searchCount:
-  en: "%{count} events"
-  zh-CN: "%{count} 个事件"
-scope.noEvents:
-  en: "No matching events in this view"
-  zh-CN: "当前视图没有匹配事件"
-scope.eventRising:
-  en: "Rising edge"
-  zh-CN: "上升沿"
-scope.eventFalling:
-  en: "Falling edge"
-  zh-CN: "下降沿"
-scope.eventPositivePulse:
-  en: "Positive pulse"
-  zh-CN: "正脉冲"
-scope.eventNegativePulse:
-  en: "Negative pulse"
-  zh-CN: "负脉冲"
+scope.trigger:
+  en: "Trigger Search"
+  zh-CN: "事件触发"
+scope.triggerCount:
+  en: "%{count} triggers"
+  zh-CN: "%{count} 个触发点"
+scope.triggerNoMatch:
+  en: "No matching trigger points in this view"
+  zh-CN: "当前视图没有匹配触发点"
+scope.triggerInvalid:
+  en: "Enter valid numeric trigger values"
+  zh-CN: "请输入有效的触发数值"
+scope.triggerLogic:
+  en: "Logic"
+  zh-CN: "逻辑"
+scope.triggerAll:
+  en: "ALL (AND)"
+  zh-CN: "全部 (AND)"
+scope.triggerAny:
+  en: "ANY (OR)"
+  zh-CN: "任一 (OR)"
+scope.triggerLevel:
+  en: "Level"
+  zh-CN: "电平"
+scope.triggerTransition:
+  en: "From → To"
+  zh-CN: "跳变"
+scope.triggerFrom:
+  en: "From"
+  zh-CN: "从"
+scope.triggerTo:
+  en: "To"
+  zh-CN: "到"
+scope.triggerAdd:
+  en: "Add condition"
+  zh-CN: "添加条件"
+scope.triggerRemove:
+  en: "Remove condition"
+  zh-CN: "删除条件"
 scope.histogram:
   en: "Amplitude Histogram"
   zh-CN: "幅度直方图"

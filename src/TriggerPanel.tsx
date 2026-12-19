@@ -1,0 +1,653 @@
+import { computed, effect, Scroll, signal, Text, token, View, type Accessor } from "nsh";
+import { Input } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { t } from "nsh/i18n";
+import { isDark, type ChartTheme } from "nsh-o11y";
+import {
+  CHANNELS,
+  MAX_CHANNELS,
+  channelColor,
+  computeTriggerEvents,
+  formatTimeValue,
+  mathRevision,
+} from "./scopeData";
+import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
+
+const WINDOW_ID = "trigger-popout";
+const MAX_CONDITIONS = 4;
+const OPS = [
+  { id: 0, label: ">" },
+  { id: 1, label: "<" },
+  { id: 2, label: "=" },
+] as const;
+
+export interface TriggerCondition {
+  id: number;
+  channel: number;
+  mode: "level" | "transition";
+  op1: number;
+  op2: number;
+}
+
+const conditions = signal<TriggerCondition[]>([
+  { id: 1, channel: 0, mode: "level", op1: 0, op2: 0 },
+]);
+const drafts = signal<Record<number, { value1: string; value2: string }>>({
+  1: { value1: "0", value2: "0" },
+});
+const nextConditionId = signal(2);
+const triggerLogic = signal(0);
+
+const updateCondition = (id: number, patch: Partial<TriggerCondition>) => {
+  conditions.update((list) =>
+    list.map((condition) => (condition.id === id ? { ...condition, ...patch } : condition)),
+  );
+};
+
+const updateValue = (id: number, which: "value1" | "value2", value: string) => {
+  drafts.update((all) => ({
+    ...all,
+    [id]: { ...(all[id] ?? { value1: "0", value2: "0" }), [which]: value },
+  }));
+};
+
+const addCondition = () => {
+  if (conditions().length >= MAX_CONDITIONS) return;
+  const id = nextConditionId();
+  nextConditionId.set(id + 1);
+  drafts.update((all) => ({ ...all, [id]: { value1: "0", value2: "0" } }));
+  conditions.update((list) => [...list, { id, channel: 0, mode: "level", op1: 0, op2: 0 }]);
+};
+
+const removeCondition = (id: number) => {
+  if (conditions().length <= 1) return;
+  drafts.update((all) => {
+    const next = { ...all };
+    delete next[id];
+    return next;
+  });
+  conditions.update((list) => list.filter((condition) => condition.id !== id));
+};
+
+export interface TriggerPanelProps {
+  open: Accessor<boolean>;
+  mode?: "overlay" | "window";
+  range: Accessor<[number, number]>;
+  visibleChannels: Accessor<boolean[]>;
+  theme: Accessor<ChartTheme>;
+  container: Accessor<FloatingPanelBounds>;
+  onJump: (time: number) => void;
+  onOpenChange?: (open: boolean) => void;
+}
+
+interface TriggerRequest {
+  conditions: number[];
+  logic: number;
+  range: [number, number];
+  key: string;
+}
+
+interface TriggerView {
+  loading: boolean;
+  job: TriggerRequest;
+  truncated: boolean;
+  events: { index: number; time: number }[];
+}
+
+function TriggerBody(props: {
+  invalid: Accessor<boolean>;
+  view: Accessor<TriggerView | null>;
+  visibleChannels: Accessor<boolean[]>;
+  theme: Accessor<ChartTheme>;
+  onJump: (time: number) => void;
+}) {
+  const channelChoices = computed(() =>
+    CHANNELS.map((_, index) => index).filter(
+      (index) => index < MAX_CHANNELS || props.visibleChannels()[index],
+    ),
+  );
+
+  const opButtons = (index: number, which: "op1" | "op2", cond: TriggerCondition) => (
+    <Each of={OPS}>
+      {(item) => {
+        const op = item();
+        const active = () => (which === "op1" ? cond.op1 : cond.op2) === op.id;
+        return (
+          <View
+            role="button"
+            testID={`trigger-${which}-${index}-${op.id}`}
+            accessibilityLabel={op.label}
+            accessibilityState={{ selected: active() }}
+            onPress={() =>
+              updateCondition(cond.id, which === "op1" ? { op1: op.id } : { op2: op.id })
+            }
+            style={{
+              width: 24,
+              height: 24,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 5,
+              cursor: "pointer",
+              borderWidth: 1,
+              borderColor: active() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+              backgroundColor: active() ? "#3b82f6" : "rgba(127,127,127,0.06)",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: "700",
+                color: active() ? "#ffffff" : token("muted-foreground"),
+              }}
+            >
+              {op.label}
+            </Text>
+          </View>
+        );
+      }}
+    </Each>
+  );
+
+  return (
+    <View style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+        <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+          {t("scope.triggerLogic")}
+        </Text>
+        <View
+          role="button"
+          testID="trigger-logic-0"
+          accessibilityLabel={t("scope.triggerAll")}
+          accessibilityState={{ selected: triggerLogic() === 0 }}
+          onPress={() => triggerLogic.set(0)}
+          style={{
+            paddingLeft: 7,
+            paddingRight: 7,
+            paddingTop: 3,
+            paddingBottom: 3,
+            borderRadius: 5,
+            cursor: "pointer",
+            borderWidth: 1,
+            borderColor: triggerLogic() === 0 ? "#3b82f6" : "rgba(127,127,127,0.18)",
+            backgroundColor: triggerLogic() === 0 ? "#3b82f6" : "rgba(127,127,127,0.06)",
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 10,
+              fontWeight: triggerLogic() === 0 ? "700" : "500",
+              color: triggerLogic() === 0 ? "#ffffff" : token("muted-foreground"),
+            }}
+          >
+            {t("scope.triggerAll")}
+          </Text>
+        </View>
+        <View
+          role="button"
+          testID="trigger-logic-1"
+          accessibilityLabel={t("scope.triggerAny")}
+          accessibilityState={{ selected: triggerLogic() === 1 }}
+          onPress={() => triggerLogic.set(1)}
+          style={{
+            paddingLeft: 7,
+            paddingRight: 7,
+            paddingTop: 3,
+            paddingBottom: 3,
+            borderRadius: 5,
+            cursor: "pointer",
+            borderWidth: 1,
+            borderColor: triggerLogic() === 1 ? "#3b82f6" : "rgba(127,127,127,0.18)",
+            backgroundColor: triggerLogic() === 1 ? "#3b82f6" : "rgba(127,127,127,0.06)",
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 10,
+              fontWeight: triggerLogic() === 1 ? "700" : "500",
+              color: triggerLogic() === 1 ? "#ffffff" : token("muted-foreground"),
+            }}
+          >
+            {t("scope.triggerAny")}
+          </Text>
+        </View>
+        <If when={conditions().length < MAX_CONDITIONS}>
+          <View
+            role="button"
+            testID="trigger-add"
+            accessibilityLabel={t("scope.triggerAdd")}
+            onPress={addCondition}
+            style={{
+              marginLeft: "auto",
+              paddingLeft: 8,
+              paddingRight: 8,
+              paddingTop: 3,
+              paddingBottom: 3,
+              borderRadius: 5,
+              cursor: "pointer",
+              borderWidth: 1,
+              borderColor: "rgba(59,130,246,0.45)",
+              backgroundColor: "rgba(59,130,246,0.12)",
+            }}
+          >
+            <Text style={{ fontSize: 10, fontWeight: "700", color: token("foreground") }}>
+              + {t("scope.triggerAdd")}
+            </Text>
+          </View>
+        </If>
+      </View>
+
+      <Scroll style={{ maxHeight: 260 }}>
+        <View style={{ flexDirection: "column", gap: 6 }}>
+          <Each
+            of={conditions()}
+            key={(condition) =>
+              `${condition.id}:${condition.channel}:${condition.mode}:${condition.op1}:${condition.op2}`
+            }
+          >
+            {(item, index) => {
+              const cond = item();
+              const i = index();
+              return (
+                <View
+                  testID={`trigger-condition-${i}`}
+                  style={{
+                    flexDirection: "column",
+                    gap: 4,
+                    paddingLeft: 7,
+                    paddingRight: 7,
+                    paddingTop: 5,
+                    paddingBottom: 5,
+                    borderRadius: 6,
+                    backgroundColor: "rgba(127,127,127,0.05)",
+                    borderWidth: 1,
+                    borderColor: "rgba(127,127,127,0.12)",
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <Text class="text-muted-foreground" style={{ fontSize: 10, width: 18, color: token("muted-foreground") }}>
+                      {`#${i + 1}`}
+                    </Text>
+                    <Each of={channelChoices()}>
+                      {(choice) => {
+                        const ch = choice();
+                        const active = () => cond.channel === ch;
+                        return (
+                          <View
+                            role="button"
+                            testID={`trigger-channel-${i}-${ch}`}
+                            accessibilityLabel={CHANNELS[ch].label}
+                            accessibilityState={{ selected: active() }}
+                            onPress={() => updateCondition(cond.id, { channel: ch })}
+                            style={{
+                              paddingLeft: 6,
+                              paddingRight: 6,
+                              paddingTop: 2,
+                              paddingBottom: 2,
+                              borderRadius: 5,
+                              cursor: "pointer",
+                              borderWidth: 1,
+                              borderColor: active() ? channelColor(ch, isDark(props.theme())) : "rgba(127,127,127,0.18)",
+                              backgroundColor: active() ? channelColor(ch, isDark(props.theme())) : "rgba(127,127,127,0.06)",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: "700",
+                                color: active() ? "#ffffff" : token("foreground"),
+                              }}
+                            >
+                              {CHANNELS[ch].label}
+                            </Text>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                    <If when={conditions().length > 1}>
+                      <View
+                        role="button"
+                        testID={`trigger-remove-${i}`}
+                        accessibilityLabel={t("scope.triggerRemove")}
+                        onPress={() => removeCondition(cond.id)}
+                        style={{
+                          marginLeft: "auto",
+                          width: 20,
+                          height: 20,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderRadius: 5,
+                          cursor: "pointer",
+                          borderWidth: 1,
+                          borderColor: "rgba(127,127,127,0.2)",
+                          backgroundColor: "rgba(127,127,127,0.06)",
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: "700", color: token("muted-foreground") }}>×</Text>
+                      </View>
+                    </If>
+                  </View>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <View
+                      role="button"
+                      testID={`trigger-mode-level-${i}`}
+                      accessibilityLabel={t("scope.triggerLevel")}
+                      accessibilityState={{ selected: cond.mode === "level" }}
+                      onPress={() => updateCondition(cond.id, { mode: "level" })}
+                      style={{
+                        paddingLeft: 6,
+                        paddingRight: 6,
+                        paddingTop: 2,
+                        paddingBottom: 2,
+                        borderRadius: 5,
+                        cursor: "pointer",
+                        borderWidth: 1,
+                        borderColor: cond.mode === "level" ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                        backgroundColor: cond.mode === "level" ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+                        {t("scope.triggerLevel")}
+                      </Text>
+                    </View>
+                    <View
+                      role="button"
+                      testID={`trigger-mode-transition-${i}`}
+                      accessibilityLabel={t("scope.triggerTransition")}
+                      accessibilityState={{ selected: cond.mode === "transition" }}
+                      onPress={() => updateCondition(cond.id, { mode: "transition" })}
+                      style={{
+                        paddingLeft: 6,
+                        paddingRight: 6,
+                        paddingTop: 2,
+                        paddingBottom: 2,
+                        borderRadius: 5,
+                        cursor: "pointer",
+                        borderWidth: 1,
+                        borderColor: cond.mode === "transition" ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                        backgroundColor: cond.mode === "transition" ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+                        {t("scope.triggerTransition")}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <If when={cond.mode === "transition"}>
+                      <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+                        {t("scope.triggerFrom")}
+                      </Text>
+                    </If>
+                    {opButtons(i, "op1", cond)}
+                    <Input
+                      testID={`trigger-value1-${i}`}
+                      class="text-foreground border border-border bg-background"
+                      defaultValue={drafts()[cond.id]?.value1 ?? "0"}
+                      onChange={(e) => updateValue(cond.id, "value1", e.value)}
+                      style={{
+                        width: 68,
+                        height: 25,
+                        paddingLeft: 7,
+                        paddingRight: 7,
+                        fontSize: 11,
+                        borderRadius: 5,
+                      }}
+                    />
+                    <If when={cond.mode === "transition"}>
+                      <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+                        {t("scope.triggerTo")}
+                      </Text>
+                      {opButtons(i, "op2", cond)}
+                      <Input
+                        testID={`trigger-value2-${i}`}
+                        class="text-foreground border border-border bg-background"
+                        defaultValue={drafts()[cond.id]?.value2 ?? "0"}
+                        onChange={(e) => updateValue(cond.id, "value2", e.value)}
+                        style={{
+                          width: 68,
+                          height: 25,
+                          paddingLeft: 7,
+                          paddingRight: 7,
+                          fontSize: 11,
+                          borderRadius: 5,
+                        }}
+                      />
+                    </If>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </Scroll>
+
+      {props.invalid() ? (
+        <Text testID="trigger-invalid" class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
+          {t("scope.triggerInvalid")}
+        </Text>
+      ) : (() => {
+        const v = props.view();
+        if (!v || v.loading) {
+          return (
+            <Text testID="trigger-loading" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              {t("scope.calculating")}
+            </Text>
+          );
+        }
+        if (v.events.length === 0) {
+          return (
+            <Text testID="trigger-empty" class="text-muted-foreground" style={{ fontSize: 11 }}>
+              {t("scope.triggerNoMatch")}
+            </Text>
+          );
+        }
+        const span = v.job.range[1] - v.job.range[0];
+        return (
+          <Scroll style={{ flex: 1 }}>
+            <View style={{ flexDirection: "column", gap: 2 }}>
+              <Each of={v.events} key={(event) => event.index}>
+                {(item) => {
+                  const event = item();
+                  return (
+                    <View
+                      role="button"
+                      testID={`trigger-event-${event.index}`}
+                      accessibilityLabel={`${t("scope.trigger")} ${event.index + 1} ${formatTimeValue(event.time, span)}`}
+                      onPress={() => props.onJump(event.time)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingLeft: 6,
+                        paddingRight: 6,
+                        paddingTop: 4,
+                        paddingBottom: 4,
+                        borderRadius: 5,
+                        cursor: "pointer",
+                        backgroundColor: "rgba(127,127,127,0.04)",
+                      }}
+                      hoverStyle={{ backgroundColor: "rgba(127,127,127,0.12)" }}
+                      activeStyle={{ opacity: 0.75 }}
+                    >
+                      <Text class="text-muted-foreground" style={{ fontSize: 10, width: 30, color: token("muted-foreground") }}>
+                        {`#${event.index + 1}`}
+                      </Text>
+                      <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
+                        {formatTimeValue(event.time, span)}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </Scroll>
+        );
+      })()}
+    </View>
+  );
+}
+
+export function TriggerPanel(props: TriggerPanelProps) {
+  const data = signal<{ key: string; values: number[] } | null>(null);
+  const invalid = computed(() => {
+    const values = drafts();
+    return conditions().some((condition) => {
+      const draft = values[condition.id];
+      if (!Number.isFinite(Number.parseFloat(draft?.value1 ?? ""))) return true;
+      if (condition.mode === "transition" && !Number.isFinite(Number.parseFloat(draft?.value2 ?? ""))) return true;
+      return false;
+    });
+  });
+  const request = computed<TriggerRequest | null>(() => {
+    if (props.mode !== "window" && !props.open()) return null;
+    if (invalid()) return null;
+    const [x0, x1] = props.range();
+    if (!(x1 > x0)) return null;
+    const values = drafts();
+    const flat: number[] = [];
+    for (const condition of conditions()) {
+      const draft = values[condition.id];
+      const value1 = Number.parseFloat(draft?.value1 ?? "0");
+      const value2 = condition.mode === "transition" ? Number.parseFloat(draft?.value2 ?? "0") : 0;
+      flat.push(
+        condition.channel,
+        condition.mode === "transition" ? 1 : 0,
+        condition.op1,
+        value1,
+        condition.op2,
+        value2,
+      );
+    }
+    const logic = triggerLogic();
+    const revision = mathRevision();
+    return {
+      conditions: flat,
+      logic,
+      range: [x0, x1],
+      key: `${x0}|${x1}|${logic}|${flat.join(",")}|${revision}`,
+    };
+  });
+
+  let timer: number | undefined;
+  let busy = false;
+  let pending: TriggerRequest | null = null;
+  const runQueue = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      while (pending) {
+        const job = pending;
+        pending = null;
+        const values = await computeTriggerEvents(
+          job.conditions,
+          job.logic,
+          job.range[0],
+          job.range[1],
+        );
+        if (!pending) data.set({ key: job.key, values });
+      }
+    } finally {
+      busy = false;
+      if (pending) void runQueue();
+    }
+  };
+  effect(() => {
+    const job = request();
+    clearTimeout(timer);
+    if (!job) {
+      pending = null;
+      return;
+    }
+    pending = job;
+    timer = setTimeout(() => {
+      void runQueue();
+    }, 180);
+  });
+  effect(() => () => clearTimeout(timer));
+  effect(() => () => {
+    if (props.mode !== "window") Window.get(WINDOW_ID)?.close();
+  });
+
+  const view = computed<TriggerView | null>(() => {
+    const job = request();
+    if (!job) return null;
+    const current = data();
+    if (!current || current.key !== job.key || current.values.length < 1) {
+      return { loading: true, job, truncated: false, events: [] };
+    }
+    const values = current.values;
+    const truncated = values[0] === 1;
+    const events: { index: number; time: number }[] = [];
+    for (let i = 1; i < values.length; i++) {
+      events.push({ index: i - 1, time: values[i] });
+    }
+    return { loading: false, job, truncated, events };
+  });
+
+  const summary = computed(() => {
+    if (invalid()) return "—";
+    const v = view();
+    if (!v) return "";
+    if (v.loading) return t("scope.calculating");
+    return t("scope.triggerCount", { count: `${v.events.length}${v.truncated ? "+" : ""}` });
+  });
+
+  const openInWindow = () => {
+    try {
+      Window.open(
+        () => (
+          <TriggerPanel
+            open={props.open}
+            mode="window"
+            range={props.range}
+            visibleChannels={props.visibleChannels}
+            theme={props.theme}
+            container={props.container}
+            onJump={props.onJump}
+          />
+        ),
+        {
+          id: WINDOW_ID,
+          title: t("scope.trigger"),
+          defaultSize: { width: 540, height: 560 },
+          minSize: { width: 380, height: 300 },
+          restoreBounds: true,
+        },
+      );
+      props.onOpenChange?.(false);
+    } catch {
+      // Separate windows need the desktop `windows` capability.
+    }
+  };
+
+  return (
+    <FloatingPanel
+      open={props.open}
+      mode={props.mode}
+      title={t("scope.trigger")}
+      testID={props.mode === "window" ? "trigger-window" : "trigger-panel"}
+      container={props.container}
+      defaultWidth={520}
+      defaultHeight={560}
+      minWidth={380}
+      minHeight={300}
+      headerExtra={() => (
+        <Text testID="trigger-summary" class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+          {summary()}
+        </Text>
+      )}
+      onPopout={props.mode === "window" ? undefined : openInWindow}
+      content={() => (
+        <TriggerBody
+          invalid={invalid}
+          view={view}
+          visibleChannels={props.visibleChannels}
+          theme={props.theme}
+          onJump={props.onJump}
+        />
+      )}
+    />
+  );
+}

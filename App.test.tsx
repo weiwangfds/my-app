@@ -51,6 +51,29 @@ const makeSineCsv = (rows: number) => {
   return `${lines.join("\n")}\n`;
 };
 
+const makeTriggerCsv = (rows: number) => {
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const phase = i % 100;
+    const sine = Math.sin((2 * Math.PI * i) / 100);
+    const square = phase < 50 ? 1 : 0;
+    const shifted = phase >= 25 && phase < 75 ? 1 : 0;
+    const cells = [
+      time.toExponential(12),
+      sine.toExponential(7),
+      square.toExponential(7),
+      shifted.toExponential(7),
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+    ];
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
 const openUploadedScope = async (name: string, csv: string) => {
   const dir = `/tmp/nsh-wave-analysis-${Date.now()}-${uploadSeq++}`;
   const app = await open("./App.tsx", {
@@ -1136,27 +1159,79 @@ test("measurement and spectrum panels drag, resize, and pop out into new windows
   expect(app.accessibility("id:spectrum-toggle")?.selected).toBe(true);
 });
 
-test("offline event search lists events and jumps the waveform view", async () => {
-  const app = await openUploadedScope("sine-search.csv", makeSineCsv(4096));
-  await app.press("id:search-toggle");
-  await app.waitFor("id:search-panel", { timeout: 20_000 });
-  await app.waitFor("id:search-event-0", { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("个事件"))).toBe(true);
-  expect(app.accessibility("id:search-kind-0")?.selected).toBe(true);
-  expect(app.accessibility("id:search-channel-0")?.selected).toBe(true);
+test("offline trigger search supports level and transition conditions", async () => {
+  const app = await openUploadedScope("trigger-level.csv", makeTriggerCsv(4096));
+  await app.press("id:trigger-toggle");
+  await app.waitFor("id:trigger-panel", { timeout: 20_000 });
+  await app.waitFor("id:trigger-event-0", { timeout: 20_000 });
+  expect(app.texts().some((text) => text.includes("个触发点"))).toBe(true);
+  expect(app.accessibility("id:trigger-op1-0-0")?.selected).toBe(true);
+
+  await app.clear("id:trigger-value1-0");
+  expect(app.value("id:trigger-value1-0")).toBe("");
+  await app.waitFor("id:trigger-invalid", { timeout: 10_000 });
+  await app.type("id:trigger-value1-0", "0.5");
+  expect(app.value("id:trigger-value1-0")).toBe("0.5");
+  await app.waitFor("id:trigger-event-0", { timeout: 20_000 });
 
   const before = viewRange(app);
-  await app.press("id:search-event-0");
+  await app.press("id:trigger-event-0");
   await app.waitUntil(() => viewRange(app) !== before, { timeout: 10_000 });
 
-  await app.press("id:search-kind-2");
-  expect(app.accessibility("id:search-kind-2")?.selected).toBe(true);
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Δt ")), { timeout: 20_000 });
+  await app.press("id:trigger-channel-0-1");
+  await app.press("id:trigger-mode-transition-0");
+  expect(app.value("id:trigger-value1-0")).toBe("0.5");
+  await app.press("id:trigger-op1-0-1");
+  await app.clear("id:trigger-value1-0");
+  await app.type("id:trigger-value1-0", "0.5");
+  expect(app.value("id:trigger-value1-0")).toBe("0.5");
+  await app.press("id:trigger-op2-0-0");
+  await app.clear("id:trigger-value2-0");
+  await app.type("id:trigger-value2-0", "0.5");
+  expect(app.value("id:trigger-value2-0")).toBe("0.5");
+  expect(app.accessibility("id:trigger-channel-0-1")?.selected).toBe(true);
+  expect(app.accessibility("id:trigger-mode-transition-0")?.selected).toBe(true);
+  expect(app.accessibility("id:trigger-op1-0-1")?.selected).toBe(true);
+  expect(app.accessibility("id:trigger-op2-0-0")?.selected).toBe(true);
+  expect(app.value("id:trigger-value1-0")).toBe("0.5");
+  expect(app.value("id:trigger-value2-0")).toBe("0.5");
+  await app.waitUntil(
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.10 ms"),
+    { timeout: 20_000 },
+  );
+  await app.press("id:trigger-toggle");
+  expect(app.shows("id:trigger-panel")).toBe(false);
+});
 
-  await app.press("id:search-channel-2");
-  expect(app.accessibility("id:search-channel-2")?.selected).toBe(true);
-  await app.press("id:search-toggle");
-  expect(app.shows("id:search-panel")).toBe(false);
+test("offline trigger search combines conditions with AND/OR logic", async () => {
+  const app = await openUploadedScope("trigger-multi.csv", makeTriggerCsv(4096));
+  await app.press("id:trigger-toggle");
+  await app.waitFor("id:trigger-panel", { timeout: 20_000 });
+  await app.press("id:trigger-channel-0-1");
+  await app.clear("id:trigger-value1-0");
+  await app.type("id:trigger-value1-0", "0.5");
+  await app.waitFor("id:trigger-event-0", { timeout: 20_000 });
+
+  await app.press("id:trigger-add");
+  await app.waitFor("id:trigger-condition-1", { timeout: 10_000 });
+  await app.press("id:trigger-channel-1-2");
+  await app.clear("id:trigger-value1-1");
+  await app.type("id:trigger-value1-1", "0.5");
+  await app.waitUntil(
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.03 ms"),
+    { timeout: 20_000 },
+  );
+  expect(app.accessibility("id:trigger-logic-0")?.selected).toBe(true);
+
+  await app.press("id:trigger-logic-1");
+  expect(app.accessibility("id:trigger-logic-1")?.selected).toBe(true);
+  await app.waitUntil(
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.00 ms"),
+    { timeout: 20_000 },
+  );
+
+  await app.press("id:trigger-remove-1");
+  await app.waitUntil(() => !app.shows("id:trigger-condition-1"), { timeout: 10_000 });
 });
 
 test("offline amplitude histogram plots the visible distribution", async () => {

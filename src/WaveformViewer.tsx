@@ -91,7 +91,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const boxZoom = signal(false);
   const statsOpen = signal(false);
   const spectrumOpen = signal(false);
-  const searchOpen = signal(false);
+  const triggerOpen = signal(false);
   const histogramOpen = signal(false);
   const mathPanelOpen = signal(false);
   const mathEnabled = signal(false);
@@ -585,7 +585,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 statsOpen.set(next);
                 if (next) {
                   spectrumOpen.set(false);
-                  searchOpen.set(false);
+                  triggerOpen.set(false);
                   histogramOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
@@ -620,7 +620,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 spectrumOpen.set(next);
                 if (next) {
                   statsOpen.set(false);
-                  searchOpen.set(false);
+                  triggerOpen.set(false);
                   histogramOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
@@ -646,13 +646,13 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             </View>
             <View
               role="button"
-              testID="search-toggle"
-              accessibilityLabel={searchOpen() ? t("viewer.hideSearch") : t("viewer.showSearch")}
-              accessibilityState={{ selected: searchOpen() }}
-              tooltip={<Hint label={searchOpen() ? t("viewer.hideSearch") : t("viewer.showSearch")} />}
+              testID="trigger-toggle"
+              accessibilityLabel={triggerOpen() ? t("viewer.hideTrigger") : t("viewer.showTrigger")}
+              accessibilityState={{ selected: triggerOpen() }}
+              tooltip={<Hint label={triggerOpen() ? t("viewer.hideTrigger") : t("viewer.showTrigger")} />}
               onPress={() => {
-                const next = !searchOpen();
-                searchOpen.set(next);
+                const next = !triggerOpen();
+                triggerOpen.set(next);
                 if (next) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
@@ -669,15 +669,15 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 transitionDuration: 140,
                 transitionTimingFunction: "ease-out",
                 borderWidth: 1,
-                borderColor: searchOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                backgroundColor: searchOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+                borderColor: triggerOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: triggerOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
               }}
               hoverStyle={{
-                backgroundColor: searchOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+                backgroundColor: triggerOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
               }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
-              <Icon name="search" size={15} color={searchOpen() ? "inverse" : "foreground"} />
+              <Icon name="trigger" size={15} color={triggerOpen() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
@@ -691,7 +691,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 if (next) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
-                  searchOpen.set(false);
+                  triggerOpen.set(false);
                   mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -726,7 +726,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 if (next) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
-                  searchOpen.set(false);
+                  triggerOpen.set(false);
                   histogramOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
@@ -1179,7 +1179,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             boxZoom={boxZoom}
             showStats={statsOpen}
             showSpectrum={spectrumOpen}
-            showSearch={searchOpen}
+            showTrigger={triggerOpen}
             showHistogram={histogramOpen}
             showMath={mathPanelOpen}
             mathEnabled={mathEnabled}
@@ -1188,7 +1188,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             mathB={mathB}
             onStatsOpenChange={(open) => statsOpen.set(open)}
             onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
-            onSearchOpenChange={(open) => searchOpen.set(open)}
+            onTriggerOpenChange={(open) => triggerOpen.set(open)}
             onHistogramOpenChange={(open) => histogramOpen.set(open)}
             onMathOpenChange={(open) => mathPanelOpen.set(open)}
             onMathEnabledChange={setMathEnabled}

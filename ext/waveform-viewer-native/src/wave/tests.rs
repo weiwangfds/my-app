@@ -355,35 +355,103 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
     }
 
     #[test]
-    fn offline_event_search_and_histogram() {
+    fn offline_trigger_search_and_histogram() {
         let csv = temp_file("search-square.csv");
         let wfm = temp_file("search-square.wfm");
         write_function_csv(&csv, 2000, 1e-6, |i| {
             let mut values = [0.0; CHANNELS];
             values[0] = if i % 100 < 50 { 1.0 } else { 0.0 };
+            let phase = i % 100;
+            values[1] = if (25..75).contains(&phase) { 1.0 } else { 0.0 };
             values
         });
         convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
         let mut wave = open_test_wave(&wfm);
 
-        let rising = super::search::search_events(&mut wave, 0, 0, 2000, 0).unwrap();
-        assert_eq!(rising[0], 0.0, "not truncated");
-        let rising_count = (rising.len() - 1) / 2;
-        assert!(rising_count >= 19, "rising count {rising_count}");
+        let level_high =
+            super::search::trigger_search(&mut wave, &[0.0, 0.0, 0.0, 0.5, 0.0, 0.0], 0, 0, 2000)
+                .unwrap();
+        assert_eq!(level_high[0], 0.0, "not truncated");
+        assert_eq!(level_high.len() - 1, 20, "level > triggers");
+        assert!((level_high[1] - 0.0).abs() < 1e-3, "initial trigger {}", level_high[1]);
+        assert!((level_high[2] - 99.5).abs() < 1e-3, "next trigger {}", level_high[2]);
+        assert!((level_high[3] - level_high[2] - 100.0).abs() < 1e-3);
+
+        let level_low =
+            super::search::trigger_search(&mut wave, &[0.0, 0.0, 1.0, 0.5, 0.0, 0.0], 0, 0, 2000)
+                .unwrap();
+        assert_eq!(level_low.len() - 1, 20, "level < triggers");
+        assert!((level_low[1] - 49.5).abs() < 1e-3, "first falling {}", level_low[1]);
+
+        let rising = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 1.0, 1.0, 0.5, 0.0, 0.5],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(rising.len() - 1, 19, "rising transitions");
         assert!((rising[1] - 99.5).abs() < 1e-3, "first rising {}", rising[1]);
-        assert!((rising[3] - rising[1] - 100.0).abs() < 1e-3, "rising period");
+        assert!((rising[2] - rising[1] - 100.0).abs() < 1e-3);
 
-        let falling = super::search::search_events(&mut wave, 0, 0, 2000, 1).unwrap();
-        assert!((falling[1] - 49.5).abs() < 1e-3, "first falling {}", falling[1]);
+        let falling = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 1.0, 0.0, 0.5, 1.0, 0.5],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert!((falling[1] - 49.5).abs() < 1e-3, "first falling transition {}", falling[1]);
 
-        let positive = super::search::search_events(&mut wave, 0, 0, 2000, 2).unwrap();
-        assert!((positive[1] - 99.5).abs() < 1e-3, "first positive start {}", positive[1]);
-        assert!((positive[2] - 50.0).abs() < 1e-3, "positive width {}", positive[2]);
-        assert!(positive.len() > 5);
+        let equal = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 0.0, 2.0, 1.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(equal.len() - 1, 20, "equality triggers");
+        assert!((equal[1] - 0.0).abs() < 1e-3);
 
-        let negative = super::search::search_events(&mut wave, 0, 0, 2000, 3).unwrap();
-        assert!((negative[1] - 49.5).abs() < 1e-3, "first negative start {}", negative[1]);
-        assert!((negative[2] - 50.0).abs() < 1e-3, "negative width {}", negative[2]);
+        let all = super::search::trigger_search(
+            &mut wave,
+            &[
+                0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0,
+            ],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert!(all.len() > 5, "AND triggers");
+        assert!((all[1] - 25.0).abs() < 1e-3, "first AND {}", all[1]);
+        assert!((all[2] - all[1] - 100.0).abs() < 1e-3, "AND period");
+
+        let any = super::search::trigger_search(
+            &mut wave,
+            &[
+                0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0,
+            ],
+            1,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(any.len() - 1, 20, "OR triggers");
+        assert!((any[2] - any[1] - 100.0).abs() < 1e-3, "OR period");
+
+        let invalid = super::search::trigger_search(
+            &mut wave,
+            &[9.0, 0.0, 0.0, 0.5, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(invalid.len(), 1, "invalid channel yields no triggers");
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
 
@@ -396,9 +464,16 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
         });
         convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
         let mut wave = open_test_wave(&wfm);
-        let capped = super::search::search_events(&mut wave, 0, 0, 1200, 0).unwrap();
+        let capped = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 0.0, 0.0, 0.5, 0.0, 0.0],
+            0,
+            0,
+            1200,
+        )
+        .unwrap();
         assert_eq!(capped[0], 1.0, "truncated flag");
-        assert_eq!((capped.len() - 1) / 2, 500, "capped event count");
+        assert_eq!(capped.len() - 1, 500, "capped trigger count");
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
 

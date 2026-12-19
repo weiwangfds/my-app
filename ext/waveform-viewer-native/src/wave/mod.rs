@@ -916,16 +916,18 @@ impl WaveFile {
         .map_err(|error| error.to_string())?
     }
 
-    /// Offline event search for `channel` over `[x0, x1]`.
+    /// Offline oscilloscope-style trigger search over `[x0, x1]`.
     ///
-    /// `kind`: 0 rising edge, 1 falling edge, 2 positive pulse, 3 negative
-    /// pulse. Returns `[truncated, time_us, width_us, ...]`.
-    pub async fn events(
+    /// `conditions` is a flat list of 6-value records per condition:
+    /// `[channel, mode, op1, value1, op2, value2]`; `mode` 0 = level,
+    /// 1 = transition; `op` 0 = `>`, 1 = `<`, 2 = `=`. `logic` 0 = AND,
+    /// 1 = OR. Returns `[truncated, time_us, time_us, ...]`.
+    pub async fn trigger_search(
         this: Instance<Self>,
-        channel: f64,
+        conditions: Vec<f64>,
+        logic: f64,
         x0: f64,
         x1: f64,
-        kind: f64,
     ) -> Result<Vec<f64>, String> {
         let info = this.with(|wave| {
             if wave.ready() {
@@ -949,19 +951,13 @@ impl WaveFile {
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
-            if !channel.is_finite()
-                || channel < 0.0
-                || !wave.valid_channel(channel as usize)
-            {
-                return Ok(Vec::new());
-            }
             let (start, end) = wave.analysis_range(x0, x1);
-            let kind = if kind.is_finite() {
-                kind.round().clamp(0.0, 3.0) as u8
+            let logic = if logic.is_finite() && logic.round() >= 1.0 {
+                1
             } else {
                 0
             };
-            search::search_events(&mut wave, channel as usize, start, end, kind)
+            search::trigger_search(&mut wave, &conditions, logic, start, end)
         })
         .await
         .map_err(|error| error.to_string())?

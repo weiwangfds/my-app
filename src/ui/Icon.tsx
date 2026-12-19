@@ -12,7 +12,7 @@ export type IconName =
   | "box"
   | "measure"
   | "spectrum"
-  | "search"
+  | "trigger"
   | "histogram"
   | "math"
   | "reset"
@@ -151,11 +151,17 @@ export function Icon(props: IconProps) {
             line(13.1, 13.1, 13.1, 11.2);
             break;
           }
-          case "search": {
+          case "trigger": {
+            line(2.2, 12.9, 13.8, 12.9);
             cx.beginPath();
-            cx.arc(6.9, 6.9, 4.2, 0, Math.PI * 2);
+            cx.moveTo(2.4, 11.2);
+            cx.lineTo(6.0, 11.2);
+            cx.lineTo(6.0, 4.5);
+            cx.lineTo(13.8, 4.5);
             stroke();
-            line(10.1, 10.1, 13.8, 13.8);
+            cx.beginPath();
+            cx.arc(6.0, 7.8, 1.5, 0, Math.PI * 2);
+            cx.fill();
             break;
           }
           case "histogram": {

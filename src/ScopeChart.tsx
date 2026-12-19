@@ -60,7 +60,7 @@ import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from
 import { t } from "nsh/i18n";
 import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
-import { SearchPanel } from "./SearchPanel";
+import { TriggerPanel } from "./TriggerPanel";
 import { HistogramPanel } from "./HistogramPanel";
 import { MathPanel } from "./MathPanel";
 import { defaultChannelName } from "./i18n";
@@ -88,7 +88,7 @@ export interface ScopeChartProps {
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
   showSpectrum: Accessor<boolean>;
-  showSearch: Accessor<boolean>;
+  showTrigger: Accessor<boolean>;
   showHistogram: Accessor<boolean>;
   showMath: Accessor<boolean>;
   mathEnabled: Accessor<boolean>;
@@ -97,7 +97,7 @@ export interface ScopeChartProps {
   mathB: Accessor<number>;
   onStatsOpenChange: (open: boolean) => void;
   onSpectrumOpenChange: (open: boolean) => void;
-  onSearchOpenChange: (open: boolean) => void;
+  onTriggerOpenChange: (open: boolean) => void;
   onHistogramOpenChange: (open: boolean) => void;
   onMathOpenChange: (open: boolean) => void;
   onMathEnabledChange: (enabled: boolean) => void;
@@ -1344,14 +1344,14 @@ export function ScopeChart(props: ScopeChartProps) {
         onOpenChange={props.onSpectrumOpenChange}
       />
 
-      <SearchPanel
-        open={props.showSearch}
+      <TriggerPanel
+        open={props.showTrigger}
         range={rangeView}
         visibleChannels={props.visibleChannels}
         theme={theme}
         container={chartSize}
-        onJump={jumpToEvent}
-        onOpenChange={props.onSearchOpenChange}
+        onJump={(time) => jumpToEvent(time, 0)}
+        onOpenChange={props.onTriggerOpenChange}
       />
 
       <HistogramPanel

@@ -225,16 +225,16 @@ export async function computeChannelSpectrum(
   }
 }
 
-export async function computeChannelEvents(
-  channel: number,
+export async function computeTriggerEvents(
+  conditions: number[],
+  logic: number,
   x0: number,
   x1: number,
-  kind: number,
 ): Promise<number[]> {
   const wave = activeWave;
-  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= TOTAL_CHANNELS) return [];
+  if (!wave || !conditions.length) return [];
   try {
-    return await wave.events(channel, x0, x1, kind);
+    return await wave.triggerSearch(conditions, logic, x0, x1);
   } catch {
     return [];
   }
