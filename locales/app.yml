@@ -633,6 +633,18 @@ scope.eyeThreshold:
 scope.eyePeriod:
   en: "Period (µs)"
   zh-CN: "周期 (µs)"
+scope.eyeAuto:
+  en: "Auto"
+  zh-CN: "自动"
+scope.eyeManual:
+  en: "Manual"
+  zh-CN: "手动"
+scope.eyeAutoFrequency:
+  en: "Frequency"
+  zh-CN: "自动频率"
+scope.eyeMultiSummary:
+  en: "%{eyes} eyes · %{traces} traces"
+  zh-CN: "%{eyes} 个眼图 · %{traces} 条迹线"
 scope.eyeRmsJitter:
   en: "RMS jitter"
   zh-CN: "抖动 RMS"

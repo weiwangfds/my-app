@@ -4,7 +4,7 @@
 //! `h6022-dsp/src/measure.rs` (Apache-2.0), reworked to read chunked `.wfm`
 //! ranges instead of an in-memory sample buffer.
 
-use super::{STATS_SAMPLE_LIMIT, STATS_WINDOW_SAMPLES, STATS_WINDOWS, WaveFile};
+use super::{STATS_SAMPLE_LIMIT, STATS_WINDOW_SAMPLES, STATS_WINDOWS, WaveFile, freq};
 
 /// Number of `f64` values returned per channel by [`WaveFile::stats`].
 pub(crate) const MEASURE_FIELDS: usize = 20;
@@ -376,20 +376,13 @@ pub(super) fn measure_channel(
         if edges.is_empty() {
             continue;
         }
-        let mut previous_rise: Option<f64> = None;
+        let mut rising_times: Vec<f64> = Vec::new();
         let mut pending_rise: Option<f64> = None;
         let mut pending_fall: Option<f64> = None;
         for edge in &edges {
             if edge.rising {
                 rising_edges += 1;
-                if let Some(t) = previous_rise {
-                    let dt = edge.t - t;
-                    if dt > 0.0 {
-                        period_sum += dt;
-                        period_count += 1;
-                    }
-                }
-                previous_rise = Some(edge.t);
+                rising_times.push(edge.t);
                 if let Some(t_fall) = pending_fall.take() {
                     let dt = edge.t - t_fall;
                     if dt > 0.0 {
@@ -409,6 +402,10 @@ pub(super) fn measure_channel(
                 }
                 pending_fall = Some(edge.t);
             }
+        }
+        for period in freq::active_rising_periods(&rising_times) {
+            period_sum += period;
+            period_count += 1;
         }
         let pair_start = 1usize;
         for edge in &edges {

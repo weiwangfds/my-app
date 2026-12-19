@@ -1386,7 +1386,8 @@ export function ScopeChart(props: ScopeChartProps) {
 
       <EyePanel
         open={props.showEye}
-        range={fullRangeView}
+        range={rangeView}
+        fullRange={fullRangeView}
         visibleChannels={props.visibleChannels}
         theme={theme}
         container={chartSize}

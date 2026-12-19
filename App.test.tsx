@@ -73,14 +73,32 @@ const makeHistogramGlobalCsv = (rows: number) => {
 };
 
 const makeEyeCsv = (rows: number) => {
-  const bits = [
-    0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
-    1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1,
-  ];
   const lines: string[] = [];
   for (let i = 0; i < rows; i++) {
     const time = i * 1e-6;
-    const level = bits[Math.floor(i / 50) % bits.length] ?? 0;
+    const level = i % 50 < 25 ? 1 : 0;
+    const cells = [
+      time.toExponential(12),
+      level.toExponential(7),
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+    ];
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
+const makeMultiEyeCsv = (rows: number) => {
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const burstA = i >= 100 && i < 700 && (i - 100) % 20 < 10;
+    const burstB = i >= 2000 && i < 2600 && (i - 2000) % 10 < 5;
+    const level = burstA || burstB ? 1 : 0;
     const cells = [
       time.toExponential(12),
       level.toExponential(7),
@@ -1350,21 +1368,56 @@ test("offline histogram can switch between visible and global range", async () =
   });
 });
 
-test("offline eye diagram panel shows jitter metrics and traces", async () => {
+test("offline eye diagram auto detects CH0 frequency and supports range and units", async () => {
   const app = await openUploadedScope("eye.csv", makeEyeCsv(2400));
   await app.press("id:eye-toggle");
   await app.waitFor("id:eye-panel", { timeout: 20_000 });
-  await app.waitFor("id:eye-canvas", { timeout: 20_000 });
+  await app.waitFor("id:eye-canvas-0", { timeout: 20_000 });
   await app.waitUntil(() => app.texts().some((text) => text.includes("条迹线")), {
     timeout: 20_000,
   });
+  expect(app.accessibility("id:eye-mode-auto")?.selected).toBe(true);
+  expect(app.accessibility("id:eye-scope-global")?.selected).toBe(true);
+  expect(app.accessibility("id:eye-unit-1")?.selected).toBe(true);
   expect(app.value("id:eye-period")).toBe("50");
   expect(app.value("id:eye-threshold")).toBe("0.5");
-  expect(app.accessibility("id:eye-canvas")?.label).toContain("眼图与抖动");
+  expect(app.texts().find((text) => text.includes("20.000 kHz"))).toBeTruthy();
+  expect(app.accessibility("id:eye-canvas-0")?.label).toContain("眼图与抖动");
   expect(app.texts()).toContain("抖动 RMS");
   expect(app.texts()).toContain("峰峰值");
   expect(app.texts()).toContain("眼高");
   expect(app.texts()).toContain("眼宽");
+
+  await app.press("id:eye-scope-visible");
+  expect(app.accessibility("id:eye-scope-visible")?.selected).toBe(true);
+  await app.press("id:eye-scope-global");
+  expect(app.accessibility("id:eye-scope-global")?.selected).toBe(true);
+
+  await app.press("id:eye-unit-0");
+  expect(app.accessibility("id:eye-unit-0")?.selected).toBe(true);
+  expect(app.accessibility("id:eye-mode-manual")?.selected).toBe(true);
+  await app.clear("id:eye-period");
+  await app.type("id:eye-period", "50000");
+  await app.waitFor("id:eye-canvas-0", { timeout: 20_000 });
+  await app.press("id:eye-toggle");
+  expect(app.shows("id:eye-panel")).toBe(false);
+});
+
+test("offline eye diagram shows multiple eyes for multiple active frequencies", async () => {
+  const app = await openUploadedScope("eye-multi.csv", makeMultiEyeCsv(4000));
+  await app.press("id:eye-toggle");
+  await app.waitFor("id:eye-panel", { timeout: 20_000 });
+  await app.press("id:eye-mode-auto");
+  await app.press("id:eye-scope-global");
+  await app.waitFor("id:eye-canvas-0", { timeout: 20_000 });
+  await app.waitFor("id:eye-canvas-1", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("2 个眼图")), {
+    timeout: 20_000,
+  });
+  const frequencyText = app.texts().find((text) => text.includes("50.000 kHz") && text.includes("100.000 kHz"));
+  expect(frequencyText).toBeTruthy();
+  expect(app.accessibility("id:eye-canvas-0")?.label).toContain("眼图与抖动");
+  expect(app.accessibility("id:eye-canvas-1")?.label).toContain("眼图与抖动");
   await app.press("id:eye-toggle");
   expect(app.shows("id:eye-panel")).toBe(false);
 });

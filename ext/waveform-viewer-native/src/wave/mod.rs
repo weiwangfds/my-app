@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 
 mod format;
 mod eye;
+mod freq;
 mod ingest;
 mod measure;
 mod search;
@@ -1016,10 +1017,12 @@ impl WaveFile {
 
     /// Offline eye diagram and jitter analysis for `channel` over `[x0, x1]`.
     ///
-    /// `period` is the bit/unit interval in microseconds and `threshold` the
-    /// logic threshold. Returns `[period_us, rms_jitter_us, pp_jitter_us,
-    /// eye_height, eye_width_us, trace_count, point_count, ...samples]`, or an
-    /// empty array when no rising threshold crossing exists.
+    /// `period` is the unit interval in microseconds; pass 0 to auto-detect
+    /// active frequencies from the channel while removing idle gaps and
+    /// produce one eye per frequency band. Returns `[eye_count, ...eyes]`,
+    /// where each eye is `[period_us, frequency_hz, rms_jitter_us,
+    /// pp_jitter_us, eye_height, eye_width_us, trace_count, point_count,
+    /// ...samples]`.
     pub async fn eye(
         this: Instance<Self>,
         channel: f64,
