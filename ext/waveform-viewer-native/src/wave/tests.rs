@@ -54,7 +54,6 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             header: opened.header,
             chunks: opened.chunks,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
-            value_cache: LruCache::new(VALUE_CHUNK_CACHE),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
         };
         // Raw values and bounds.
@@ -124,7 +123,6 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             header: opened.header,
             chunks: opened.chunks,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
-            value_cache: LruCache::new(VALUE_CHUNK_CACHE),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
         };
         let t_before = wave.time_at(65_535).unwrap();

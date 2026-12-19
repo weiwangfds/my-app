@@ -1,6 +1,6 @@
 //! M4 SVG path generation for raw windows and precomputed pyramid levels.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 
 use super::format::{get_f32, get_f64};
 use super::{WaveFile, BUCKET_BYTES, BUCKET_TILE, PYRAMID_BASE};
@@ -143,61 +143,21 @@ impl WaveFile {
             let chunk_end = (ci + 1) * chunk_rows;
             let stop = end.min(chunk_end);
             let count = stop - pos;
-            let rows = chunk.rows as usize;
-            let has_cached = self.time_cache.find(&ci).is_some()
-                && self.value_cache.find(&ci).is_some();
-            if has_cached {
-                let times = self.time_cache.find(&ci).unwrap();
-                let values = self.value_cache.find(&ci).unwrap();
-                let base = channel * rows + local_start;
-                for i in 0..count {
-                    let time = times
-                        .get(local_start + i)
-                        .copied()
-                        .unwrap_or(f64::NAN);
-                    let value = values
-                        .get(base + i)
-                        .copied()
-                        .map(f64::from)
-                        .unwrap_or(f64::NAN);
-                    if !time.is_finite() || !value.is_finite() {
-                        writer.gap();
-                        continue;
-                    }
-                    let px = r1(left + (time - x0) * kx);
-                    writer.point(px, py_of(value));
+            if local_start + count > chunk.rows as usize {
+                pos = stop;
+                continue;
+            }
+            let times = self.time_values(ci, local_start, local_start + count)?;
+            let values = self.channel_values(ci, channel, local_start, local_start + count)?;
+            for i in 0..count {
+                let time = times.get(i).copied().unwrap_or(f64::NAN);
+                let value = values.get(i).copied().map(f64::from).unwrap_or(f64::NAN);
+                if !time.is_finite() || !value.is_finite() {
+                    writer.gap();
+                    continue;
                 }
-            } else {
-                let file = self.opened_file()?;
-                let mut time_buf = vec![0u8; count * 8];
-                file.seek(SeekFrom::Start(chunk.offset + (local_start * 8) as u64))
-                    .map_err(|e| e.to_string())?;
-                file.read_exact(&mut time_buf).map_err(|e| e.to_string())?;
-                let value_offset = chunk.offset
-                    + chunk.rows as u64 * 8
-                    + (channel as u64 * chunk.rows as u64 + local_start as u64) * 4;
-                let mut value_buf = vec![0u8; count * 4];
-                file.seek(SeekFrom::Start(value_offset))
-                    .map_err(|e| e.to_string())?;
-                file.read_exact(&mut value_buf).map_err(|e| e.to_string())?;
-                let times: Vec<f64> = time_buf
-                    .chunks_exact(8)
-                    .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
-                    .collect();
-                let values: Vec<f32> = value_buf
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-                    .collect();
-                for i in 0..count {
-                    let time = times[i];
-                    let value = f64::from(values[i]);
-                    if !time.is_finite() || !value.is_finite() {
-                        writer.gap();
-                        continue;
-                    }
-                    let px = r1(left + (time - x0) * kx);
-                    writer.point(px, py_of(value));
-                }
+                let px = r1(left + (time - x0) * kx);
+                writer.point(px, py_of(value));
             }
             pos = stop;
         }
@@ -272,23 +232,17 @@ impl WaveFile {
             let stop = end.min((ci + 1) * chunk_rows);
             let count = stop - pos;
             let local_end = local_start + count;
-            self.ensure_time_chunk(ci)?;
-            self.ensure_value_chunk(ci)?;
             let rows = chunk.rows as usize;
             if local_end > rows {
                 pos = stop;
                 continue;
             }
-            let times = self.time_cache.find(&ci).unwrap();
-            let values = self.value_cache.find(&ci).unwrap();
-            let base = channel * rows;
+            let times = self.time_values(ci, local_start, local_end)?;
+            let values = self.channel_values(ci, channel, local_start, local_end)?;
             for offset in 0..count {
-                let time = times
-                    .get(local_start + offset)
-                    .copied()
-                    .unwrap_or(f64::NAN);
+                let time = times.get(offset).copied().unwrap_or(f64::NAN);
                 let value = values
-                    .get(base + local_start + offset)
+                    .get(offset)
                     .copied()
                     .map(f64::from)
                     .unwrap_or(f64::NAN);
