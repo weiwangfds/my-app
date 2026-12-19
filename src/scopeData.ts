@@ -192,6 +192,36 @@ export async function computeChannelSpectrum(
   }
 }
 
+export async function computeChannelEvents(
+  channel: number,
+  x0: number,
+  x1: number,
+  kind: number,
+): Promise<number[]> {
+  const wave = activeWave;
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  try {
+    return await wave.events(channel, x0, x1, kind);
+  } catch {
+    return [];
+  }
+}
+
+export async function computeChannelHistogram(
+  channel: number,
+  x0: number,
+  x1: number,
+  bins: number,
+): Promise<number[]> {
+  const wave = activeWave;
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  try {
+    return await wave.histogram(channel, x0, x1, bins);
+  } catch {
+    return [];
+  }
+}
+
 export function minViewSpan(fullSpan: number, step = 0): number {
   const floor = Math.min(fullSpan, 0.0005);
   const byStep = step > 0 && Number.isFinite(step) ? step * 4 : fullSpan / 20000;

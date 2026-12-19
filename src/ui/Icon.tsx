@@ -12,6 +12,8 @@ export type IconName =
   | "box"
   | "measure"
   | "spectrum"
+  | "search"
+  | "histogram"
   | "reset"
   | "back"
   | "rename"
@@ -146,6 +148,22 @@ export function Icon(props: IconProps) {
             line(8.4, 13.1, 8.4, 9.8);
             line(10.9, 13.1, 10.9, 6.6);
             line(13.1, 13.1, 13.1, 11.2);
+            break;
+          }
+          case "search": {
+            cx.beginPath();
+            cx.arc(6.9, 6.9, 4.2, 0, Math.PI * 2);
+            stroke();
+            line(10.1, 10.1, 13.8, 13.8);
+            break;
+          }
+          case "histogram": {
+            line(2.4, 13.3, 13.6, 13.3);
+            cx.beginPath();
+            cx.roundRect(3.2, 8.2, 2.0, 5.1, 0.4);
+            cx.roundRect(6.4, 4.6, 2.0, 8.7, 0.4);
+            cx.roundRect(9.6, 6.8, 2.0, 6.5, 0.4);
+            stroke();
             break;
           }
           case "reset": {

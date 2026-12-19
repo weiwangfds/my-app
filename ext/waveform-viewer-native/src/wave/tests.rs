@@ -350,3 +350,77 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
     }
+
+    #[test]
+    fn offline_event_search_and_histogram() {
+        let csv = temp_file("search-square.csv");
+        let wfm = temp_file("search-square.wfm");
+        write_function_csv(&csv, 2000, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = if i % 100 < 50 { 1.0 } else { 0.0 };
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+
+        let rising = super::search::search_events(&mut wave, 0, 0, 2000, 0).unwrap();
+        assert_eq!(rising[0], 0.0, "not truncated");
+        let rising_count = (rising.len() - 1) / 2;
+        assert!(rising_count >= 19, "rising count {rising_count}");
+        assert!((rising[1] - 99.5).abs() < 1e-3, "first rising {}", rising[1]);
+        assert!((rising[3] - rising[1] - 100.0).abs() < 1e-3, "rising period");
+
+        let falling = super::search::search_events(&mut wave, 0, 0, 2000, 1).unwrap();
+        assert!((falling[1] - 49.5).abs() < 1e-3, "first falling {}", falling[1]);
+
+        let positive = super::search::search_events(&mut wave, 0, 0, 2000, 2).unwrap();
+        assert!((positive[1] - 99.5).abs() < 1e-3, "first positive start {}", positive[1]);
+        assert!((positive[2] - 50.0).abs() < 1e-3, "positive width {}", positive[2]);
+        assert!(positive.len() > 5);
+
+        let negative = super::search::search_events(&mut wave, 0, 0, 2000, 3).unwrap();
+        assert!((negative[1] - 49.5).abs() < 1e-3, "first negative start {}", negative[1]);
+        assert!((negative[2] - 50.0).abs() < 1e-3, "negative width {}", negative[2]);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+
+        let csv = temp_file("search-fast.csv");
+        let wfm = temp_file("search-fast.wfm");
+        write_function_csv(&csv, 1200, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = if i % 2 == 0 { 1.0 } else { 0.0 };
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let capped = super::search::search_events(&mut wave, 0, 0, 1200, 0).unwrap();
+        assert_eq!(capped[0], 1.0, "truncated flag");
+        assert_eq!((capped.len() - 1) / 2, 500, "capped event count");
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+
+        let csv = temp_file("histogram-sine.csv");
+        let wfm = temp_file("histogram-sine.wfm");
+        write_function_csv(&csv, 2000, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = (std::f64::consts::TAU * i as f64 / 100.0).sin();
+            values[1] = 0.5;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let hist = super::measure::histogram_channel(&mut wave, 0, 0, 2000, 32).unwrap();
+        assert_eq!(hist.len(), 34);
+        assert!((hist[0] + 1.0).abs() < 1e-3, "hist vmin {}", hist[0]);
+        assert!((hist[1] - 1.0).abs() < 1e-3, "hist vmax {}", hist[1]);
+        let sum: f64 = hist[2..].iter().sum();
+        assert!((sum - 1.0).abs() < 1e-9, "hist sum {sum}");
+        // Arcsine distribution: bins near the extrema are denser than the center.
+        assert!(hist[3] > hist[2 + 16], "arcsine shape {} vs {}", hist[3], hist[2 + 16]);
+        let flat = super::measure::histogram_channel(&mut wave, 1, 0, 2000, 16).unwrap();
+        assert_eq!(flat.len(), 18);
+        assert!((flat[0] - 0.5).abs() < 1e-6 && (flat[1] - 0.5).abs() < 1e-6);
+        assert!((flat[2] - 1.0).abs() < 1e-9, "flat first bin {}", flat[2]);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }

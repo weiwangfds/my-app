@@ -1135,3 +1135,49 @@ test("measurement and spectrum panels drag, resize, and pop out into new windows
   await app.waitFor("id:spectrum-panel", { timeout: 20_000 });
   expect(app.accessibility("id:spectrum-toggle")?.selected).toBe(true);
 });
+
+test("offline event search lists events and jumps the waveform view", async () => {
+  const app = await openUploadedScope("sine-search.csv", makeSineCsv(4096));
+  await app.press("id:search-toggle");
+  await app.waitFor("id:search-panel", { timeout: 20_000 });
+  await app.waitFor("id:search-event-0", { timeout: 20_000 });
+  expect(app.texts().some((text) => text.includes("个事件"))).toBe(true);
+  expect(app.accessibility("id:search-kind-0")?.selected).toBe(true);
+  expect(app.accessibility("id:search-channel-0")?.selected).toBe(true);
+
+  const before = viewRange(app);
+  await app.press("id:search-event-0");
+  await app.waitUntil(() => viewRange(app) !== before, { timeout: 10_000 });
+
+  await app.press("id:search-kind-2");
+  expect(app.accessibility("id:search-kind-2")?.selected).toBe(true);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Δt ")), { timeout: 20_000 });
+
+  await app.press("id:search-channel-2");
+  expect(app.accessibility("id:search-channel-2")?.selected).toBe(true);
+  await app.press("id:search-toggle");
+  expect(app.shows("id:search-panel")).toBe(false);
+});
+
+test("offline amplitude histogram plots the visible distribution", async () => {
+  const app = await openUploadedScope("sine-histogram.csv", makeSineCsv(4096));
+  await app.press("id:histogram-toggle");
+  await app.waitFor("id:histogram-panel", { timeout: 20_000 });
+  await app.waitFor("id:histogram-canvas", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("范围 -1.000 – 1.000")), {
+    timeout: 20_000,
+  });
+  const canvas = app.layout("id:histogram-canvas");
+  expect(canvas).not.toBeNull();
+  expect((canvas?.width ?? 0) > 100).toBe(true);
+  expect((canvas?.height ?? 0) > 80).toBe(true);
+  expect(app.accessibility("id:histogram-channel-0")?.selected).toBe(true);
+
+  await app.press("id:histogram-channel-2");
+  expect(app.accessibility("id:histogram-channel-2")?.selected).toBe(true);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("范围 -1.000 – 1.000")), {
+    timeout: 20_000,
+  });
+  await app.press("id:histogram-toggle");
+  expect(app.shows("id:histogram-panel")).toBe(false);
+});

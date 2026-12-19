@@ -181,7 +181,7 @@ fn levels(segments: &[Segment], vmin: f32, vmax: f32) -> (f32, f32) {
 }
 
 #[inline]
-fn crossing_time(t0: f64, v0: f32, t1: f64, v1: f32, threshold: f32) -> f64 {
+pub(super) fn crossing_time(t0: f64, v0: f32, t1: f64, v1: f32, threshold: f32) -> f64 {
     if !(t1 > t0) {
         return t0;
     }
@@ -464,6 +464,64 @@ pub(super) fn measure_channel(
     }
     if !out[DUTY_PCT].is_finite() && pos_count > 0 && neg_count > 0 && pos_sum + neg_sum > 0.0 {
         out[DUTY_PCT] = pos_sum / (pos_sum + neg_sum) * 100.0;
+    }
+    Ok(out)
+}
+
+/// Normalized amplitude histogram over `[start, end)`:
+/// `[vmin, vmax, ...fractions]` with `bins` fractions summing to 1.
+pub(super) fn histogram_channel(
+    wave: &mut WaveFile,
+    channel: usize,
+    start: usize,
+    end: usize,
+    bins: usize,
+) -> Result<Vec<f64>, String> {
+    let bins = bins.clamp(8, 256);
+    let segments = collect_segments(wave, channel, start, end)?;
+    let mut vmin = f32::INFINITY;
+    let mut vmax = f32::NEG_INFINITY;
+    let mut total = 0u64;
+    for segment in &segments {
+        for &value in &segment.values {
+            if !value.is_finite() {
+                continue;
+            }
+            if value < vmin {
+                vmin = value;
+            }
+            if value > vmax {
+                vmax = value;
+            }
+            total += 1;
+        }
+    }
+    if total == 0 || !vmin.is_finite() || !vmax.is_finite() {
+        let mut out = vec![f64::NAN, f64::NAN];
+        out.extend(std::iter::repeat_n(0.0, bins));
+        return Ok(out);
+    }
+    let mut counts = vec![0u64; bins];
+    if vmax > vmin {
+        let span = vmax - vmin;
+        for segment in &segments {
+            for &value in &segment.values {
+                if !value.is_finite() {
+                    continue;
+                }
+                let bin = (((value - vmin) / span) * (bins - 1) as f32).floor();
+                let index = bin.clamp(0.0, (bins - 1) as f32) as usize;
+                counts[index] += 1;
+            }
+        }
+    } else {
+        counts[0] = total;
+    }
+    let mut out = Vec::with_capacity(2 + bins);
+    out.push(f64::from(vmin));
+    out.push(f64::from(vmax));
+    for count in counts {
+        out.push(count as f64 / total as f64);
     }
     Ok(out)
 }

@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 mod format;
 mod ingest;
 mod measure;
+mod search;
 mod spectrum;
 mod trace;
 #[cfg(test)]
@@ -758,6 +759,99 @@ impl WaveFile {
                 1
             };
             spectrum::compute(&mut wave, channel as usize, start, end, window)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Offline event search for `channel` over `[x0, x1]`.
+    ///
+    /// `kind`: 0 rising edge, 1 falling edge, 2 positive pulse, 3 negative
+    /// pulse. Returns `[truncated, time_us, width_us, ...]`.
+    pub async fn events(
+        this: Instance<Self>,
+        channel: f64,
+        x0: f64,
+        x1: f64,
+        kind: f64,
+    ) -> Result<Vec<f64>, String> {
+        let path = this.with(|wave| {
+            if wave.ready() {
+                Some(wave.path.clone())
+            } else {
+                None
+            }
+        });
+        let Some(path) = path else {
+            return Ok(Vec::new());
+        };
+        blocking(move || -> Result<Vec<f64>, String> {
+            let opened = open_wave(&path)?;
+            let mut wave = WaveFile {
+                path,
+                file: Some(opened.file),
+                header: opened.header,
+                chunks: opened.chunks,
+                time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+            };
+            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+                return Ok(Vec::new());
+            }
+            let (start, end) = wave.analysis_range(x0, x1);
+            let kind = if kind.is_finite() {
+                kind.round().clamp(0.0, 3.0) as u8
+            } else {
+                0
+            };
+            search::search_events(&mut wave, channel as usize, start, end, kind)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Offline amplitude histogram for `channel` over `[x0, x1]`.
+    ///
+    /// Returns `[vmin, vmax, ...normalized_bin_fractions]`.
+    pub async fn histogram(
+        this: Instance<Self>,
+        channel: f64,
+        x0: f64,
+        x1: f64,
+        bins: f64,
+    ) -> Result<Vec<f64>, String> {
+        let path = this.with(|wave| {
+            if wave.ready() {
+                Some(wave.path.clone())
+            } else {
+                None
+            }
+        });
+        let Some(path) = path else {
+            return Ok(Vec::new());
+        };
+        blocking(move || -> Result<Vec<f64>, String> {
+            let opened = open_wave(&path)?;
+            let mut wave = WaveFile {
+                path,
+                file: Some(opened.file),
+                header: opened.header,
+                chunks: opened.chunks,
+                time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+            };
+            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+                return Ok(Vec::new());
+            }
+            let (start, end) = wave.analysis_range(x0, x1);
+            let bins = if bins.is_finite() {
+                bins.round().clamp(8.0, 256.0) as usize
+            } else {
+                64
+            };
+            measure::histogram_channel(&mut wave, channel as usize, start, end, bins)
         })
         .await
         .map_err(|error| error.to_string())?

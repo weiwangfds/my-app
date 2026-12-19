@@ -83,6 +83,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const boxZoom = signal(false);
   const statsOpen = signal(false);
   const spectrumOpen = signal(false);
+  const searchOpen = signal(false);
+  const histogramOpen = signal(false);
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const annotationMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
@@ -505,6 +507,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 statsOpen.set(next);
                 if (next) {
                   spectrumOpen.set(false);
+                  searchOpen.set(false);
+                  histogramOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -537,6 +541,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 spectrumOpen.set(next);
                 if (next) {
                   statsOpen.set(false);
+                  searchOpen.set(false);
+                  histogramOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -557,6 +563,74 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
               <Icon name="spectrum" size={15} color={spectrumOpen() ? "inverse" : "foreground"} />
+            </View>
+            <View
+              role="button"
+              testID="search-toggle"
+              accessibilityLabel={searchOpen() ? t("viewer.hideSearch") : t("viewer.showSearch")}
+              accessibilityState={{ selected: searchOpen() }}
+              tooltip={<Hint label={searchOpen() ? t("viewer.hideSearch") : t("viewer.showSearch")} />}
+              onPress={() => {
+                const next = !searchOpen();
+                searchOpen.set(next);
+                if (next) {
+                  statsOpen.set(false);
+                  spectrumOpen.set(false);
+                  histogramOpen.set(false);
+                  annotationsOpen.set(false);
+                  annotationTool.set(null);
+                }
+              }}
+              style={{
+                ...iconButtonStyle,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                borderWidth: 1,
+                borderColor: searchOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: searchOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+              }}
+              hoverStyle={{
+                backgroundColor: searchOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Icon name="search" size={15} color={searchOpen() ? "inverse" : "foreground"} />
+            </View>
+            <View
+              role="button"
+              testID="histogram-toggle"
+              accessibilityLabel={histogramOpen() ? t("viewer.hideHistogram") : t("viewer.showHistogram")}
+              accessibilityState={{ selected: histogramOpen() }}
+              tooltip={<Hint label={histogramOpen() ? t("viewer.hideHistogram") : t("viewer.showHistogram")} />}
+              onPress={() => {
+                const next = !histogramOpen();
+                histogramOpen.set(next);
+                if (next) {
+                  statsOpen.set(false);
+                  spectrumOpen.set(false);
+                  searchOpen.set(false);
+                  annotationsOpen.set(false);
+                  annotationTool.set(null);
+                }
+              }}
+              style={{
+                ...iconButtonStyle,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                borderWidth: 1,
+                borderColor: histogramOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: histogramOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+              }}
+              hoverStyle={{
+                backgroundColor: histogramOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Icon name="histogram" size={15} color={histogramOpen() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
@@ -988,8 +1062,12 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             boxZoom={boxZoom}
             showStats={statsOpen}
             showSpectrum={spectrumOpen}
+            showSearch={searchOpen}
+            showHistogram={histogramOpen}
             onStatsOpenChange={(open) => statsOpen.set(open)}
             onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
+            onSearchOpenChange={(open) => searchOpen.set(open)}
+            onHistogramOpenChange={(open) => histogramOpen.set(open)}
           />
         </If>
       </View>

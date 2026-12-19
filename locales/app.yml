@@ -366,6 +366,18 @@ viewer.hideSpectrum:
 viewer.showSpectrum:
   en: "Show FFT spectrum"
   zh-CN: "显示 FFT 频谱"
+viewer.hideSearch:
+  en: "Hide event search"
+  zh-CN: "隐藏事件搜索"
+viewer.showSearch:
+  en: "Show event search"
+  zh-CN: "显示事件搜索"
+viewer.hideHistogram:
+  en: "Hide amplitude histogram"
+  zh-CN: "隐藏幅度直方图"
+viewer.showHistogram:
+  en: "Show amplitude histogram"
+  zh-CN: "显示幅度直方图"
 viewer.autoMeasure:
   en: "Auto measurements"
   zh-CN: "自动测量"
@@ -576,6 +588,36 @@ scope.panelResize:
 scope.popout:
   en: "Open in new window"
   zh-CN: "在新窗口打开"
+scope.search:
+  en: "Event Search"
+  zh-CN: "事件搜索"
+scope.searchKind:
+  en: "Event"
+  zh-CN: "事件"
+scope.searchCount:
+  en: "%{count} events"
+  zh-CN: "%{count} 个事件"
+scope.noEvents:
+  en: "No matching events in this view"
+  zh-CN: "当前视图没有匹配事件"
+scope.eventRising:
+  en: "Rising edge"
+  zh-CN: "上升沿"
+scope.eventFalling:
+  en: "Falling edge"
+  zh-CN: "下降沿"
+scope.eventPositivePulse:
+  en: "Positive pulse"
+  zh-CN: "正脉冲"
+scope.eventNegativePulse:
+  en: "Negative pulse"
+  zh-CN: "负脉冲"
+scope.histogram:
+  en: "Amplitude Histogram"
+  zh-CN: "幅度直方图"
+scope.histogramRange:
+  en: "Range %{min} – %{max}"
+  zh-CN: "范围 %{min} – %{max}"
 scope.annotations:
   en: "Annotations"
   zh-CN: "标注"

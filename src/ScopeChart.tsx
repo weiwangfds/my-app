@@ -59,6 +59,8 @@ import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from
 import { t } from "nsh/i18n";
 import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
+import { SearchPanel } from "./SearchPanel";
+import { HistogramPanel } from "./HistogramPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
 
@@ -84,8 +86,12 @@ export interface ScopeChartProps {
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
   showSpectrum: Accessor<boolean>;
+  showSearch: Accessor<boolean>;
+  showHistogram: Accessor<boolean>;
   onStatsOpenChange: (open: boolean) => void;
   onSpectrumOpenChange: (open: boolean) => void;
+  onSearchOpenChange: (open: boolean) => void;
+  onHistogramOpenChange: (open: boolean) => void;
 }
 
 type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -190,6 +196,16 @@ export function ScopeChart(props: ScopeChartProps) {
     const center = (current[0] + current[1]) / 2;
     prefetchView(x0, x1, width, pixelRatio(), center);
   });
+
+  const jumpToEvent = (time: number, width: number) => {
+    const m = meta();
+    if (!m || !(m.span > 0)) return;
+    cancelViewAnimation();
+    const currentSpan = currentRange()[1] - currentRange()[0];
+    const target = width > 0 ? width * 20 : currentSpan / 4;
+    const span = Math.min(m.span, Math.max(m.step * 10, Math.min(currentSpan || m.span, target)));
+    props.view.set(clampView(time - span / 2, time + span / 2, m.span, m.step));
+  };
 
   const setViewRange = (a: number, b: number) => {
     const m = meta();
@@ -1308,6 +1324,25 @@ export function ScopeChart(props: ScopeChartProps) {
         theme={theme}
         container={chartSize}
         onOpenChange={props.onSpectrumOpenChange}
+      />
+
+      <SearchPanel
+        open={props.showSearch}
+        range={rangeView}
+        visibleChannels={props.visibleChannels}
+        theme={theme}
+        container={chartSize}
+        onJump={jumpToEvent}
+        onOpenChange={props.onSearchOpenChange}
+      />
+
+      <HistogramPanel
+        open={props.showHistogram}
+        range={rangeView}
+        visibleChannels={props.visibleChannels}
+        theme={theme}
+        container={chartSize}
+        onOpenChange={props.onHistogramOpenChange}
       />
 
       <If when={props.annotationsOpen()}>
