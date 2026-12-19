@@ -1,7 +1,8 @@
 import { Path2D, pixelRatio, type CanvasRenderingContext2D } from "nsh";
-import type { ChartTheme } from "nsh-o11y";
+import { isDark, type ChartTheme } from "nsh-o11y";
 import {
   CHANNELS,
+  channelColor,
   formatFrequency,
   formatTimeValue,
   store,
@@ -30,6 +31,7 @@ export function drawWaveLanes(cx: CanvasRenderingContext2D, width: number, heigh
   const { theme, meta, lanes, laneRanges, laneHeightsPx, laneAnim, displayRange, currentRange, interactive } = ctx;
   if (!(width > 0) || !(height > 0)) return;
               const t = theme();
+              const dark = isDark(t);
               const m = meta();
               if (!m) return;
               const ls = lanes();
@@ -109,8 +111,9 @@ export function drawWaveLanes(cx: CanvasRenderingContext2D, width: number, heigh
                     density: pixelRatio() * (interactive() ? 0.25 : 1),
                   });
                   if (!d) continue;
-                  cx.strokeStyle = CHANNELS[channel].color;
-                  cx.lineWidth = laneChannels.length > 1 ? 1.35 : 1.7;
+                  cx.strokeStyle = channelColor(channel, dark);
+                  // Scope-style crisp trace: 1.5 px single lane, 1.25 px when channels overlay.
+                  cx.lineWidth = laneChannels.length > 1 ? 1.25 : 1.5;
                   cx.stroke(new Path2D(d));
                 }
               }
@@ -150,6 +153,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
   } = ctx;
   if (!(width > 0) || !(height > 0)) return;
   const t = theme();
+  const dark = isDark(t);
   const m = meta();
   if (!m) return;
   const meas = measurement();
@@ -705,13 +709,13 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
               cx.fill();
               cx.beginPath();
               cx.arc(px, py, 2.6, 0, Math.PI * 2);
-              cx.fillStyle = CHANNELS[info.channel].color;
+              cx.fillStyle = channelColor(info.channel, dark);
               cx.fill();
 
               cx.font = font;
               const lines: { text: string; color: string }[] = [
                 { text: `t = ${formatTimeValue(info.time, span)}`, color: t.text },
-                { text: `${CHANNELS[info.channel].label}  ${info.value.toFixed(3)}`, color: CHANNELS[info.channel].color },
+                { text: `${CHANNELS[info.channel].label}  ${info.value.toFixed(3)}`, color: channelColor(info.channel, dark) },
               ];
               let boxW = 0;
               for (const line of lines) boxW = Math.max(boxW, cx.measureText(line.text).width);

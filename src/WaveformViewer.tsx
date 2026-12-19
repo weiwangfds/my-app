@@ -1,4 +1,4 @@
-import { computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
+import { colorScheme, computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { basename } from "path";
@@ -7,6 +7,7 @@ import { ScopeChart } from "./ScopeChart";
 import { Hint, Icon } from "./ui/Icon";
 import {
   CHANNELS,
+  channelColor,
   emptyMeasureState,
   ensureLoaded,
   formatTimeValue,
@@ -67,6 +68,7 @@ const formatAnnotationTimeInput = (us: number): string =>
   Number.isFinite(us) ? String(Math.round(us * 1e4) / 1e4) : "0";
 
 export function WaveformViewer(props: { path: string; onBack: () => void }) {
+  const channelInk = (index: number) => channelColor(index, colorScheme() === "dark");
   const groups = signal<number[][]>(CHANNEL_IDS.map((index) => [index]));
   const heights = signal<number[]>(CHANNEL_IDS.map(() => 1));
   const fitUnits = signal<number>(CHANNELS.length);
@@ -712,7 +714,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                       transitionProperty: "all",
                       transitionDuration: 150,
                       transitionTimingFunction: "ease-out",
-                      borderColor: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.45)",
+                      borderColor: visibleChannels()[idx] ? channelInk(idx) : "rgba(127,127,127,0.45)",
                       backgroundColor: selectedForMerge()
                         ? "rgba(59,130,246,0.18)"
                         : visibleChannels()[idx]
@@ -728,14 +730,14 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                         width: 9,
                         height: 9,
                         borderRadius: 5,
-                        backgroundColor: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.55)",
+                        backgroundColor: visibleChannels()[idx] ? channelInk(idx) : "rgba(127,127,127,0.55)",
                       }}
                     />
                     <Text
                       style={{
                         fontSize: 12,
                         fontWeight: "600",
-                        color: visibleChannels()[idx] ? ch.color : "rgba(127,127,127,0.85)",
+                        color: visibleChannels()[idx] ? channelInk(idx) : "rgba(127,127,127,0.85)",
                       }}
                     >
                       {ch.label}
@@ -824,6 +826,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   {(channel) => {
                     const ci = channel();
                     const selected = CHANNELS[ci];
+                    const ink = () => channelInk(ci);
                     return (
                       <View
                         testID={`merge-selected-${ci}`}
@@ -837,7 +840,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                           paddingBottom: 4,
                           borderRadius: 6,
                           borderWidth: 1,
-                          borderColor: selected.color,
+                          borderColor: ink(),
                           backgroundColor: "rgba(127,127,127,0.07)",
                         }}
                       >
@@ -846,10 +849,10 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                             width: 7,
                             height: 7,
                             borderRadius: 4,
-                            backgroundColor: selected.color,
+                            backgroundColor: ink(),
                           }}
                         />
-                        <Text style={{ fontSize: 11, fontWeight: "600", color: selected.color }}>
+                        <Text style={{ fontSize: 11, fontWeight: "600", color: ink() }}>
                           {selected.label}
                         </Text>
                         <Text style={{ fontSize: 11, color: "rgba(127,127,127,0.95)" }}>
@@ -920,7 +923,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: CHANNELS[editingChannel() ?? 0].color,
+                backgroundColor: channelInk(editingChannel() ?? 0),
               }}
             />
             <Text testID="channel-name-editor-label" class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>

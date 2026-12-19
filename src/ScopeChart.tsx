@@ -1,8 +1,9 @@
 import { Canvas, computed, effect, pixelRatio, Scroll, signal, Text, token, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { resolveTheme } from "nsh-o11y";
+import { isDark, resolveTheme } from "nsh-o11y";
 import {
   CHANNELS,
+  channelColor,
   clampView,
   computeChannelStats,
   emptyMeasureState,
@@ -1015,6 +1016,7 @@ export function ScopeChart(props: ScopeChartProps) {
                     <Each of={channels}>
                       {(channel) => {
                         const ch = CHANNELS[channel()];
+                        const ink = () => channelColor(channel(), isDark(theme()));
                         return (
                           <View
                             testID={`channel-label-${channel()}`}
@@ -1031,7 +1033,7 @@ export function ScopeChart(props: ScopeChartProps) {
                               style={{
                                 width: 3,
                                 borderRadius: 2,
-                                backgroundColor: ch.color,
+                                backgroundColor: ink(),
                                 opacity: 0.9,
                                 alignSelf: many ? "center" : "stretch",
                                 height: many ? 20 : undefined,
@@ -1048,14 +1050,14 @@ export function ScopeChart(props: ScopeChartProps) {
                               }}
                             >
                               <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
-                                <Text style={{ fontSize: many ? 10 : 12, fontWeight: "700", color: ch.color }}>
+                                <Text style={{ fontSize: many ? 10 : 12, fontWeight: "700", color: ink() }}>
                                   {ch.label}
                                 </Text>
                                 <Text
                                   style={{
                                     fontSize: many ? 9 : 11,
                                     fontWeight: "600",
-                                    color: ch.color,
+                                    color: ink(),
                                     fontVariant: ["tabular-nums"],
                                   }}
                                 >
@@ -1341,10 +1343,16 @@ export function ScopeChart(props: ScopeChartProps) {
                               width: 7,
                               height: 7,
                               borderRadius: 4,
-                              backgroundColor: CHANNELS[r.channel].color,
+                              backgroundColor: channelColor(r.channel, isDark(theme())),
                             }}
                           />
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: CHANNELS[r.channel].color }}>
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: "700",
+                              color: channelColor(r.channel, isDark(theme())),
+                            }}
+                          >
                             {CHANNELS[r.channel].label}
                           </Text>
                           <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>

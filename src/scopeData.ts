@@ -6,7 +6,11 @@ export const MIN_CHANNELS = 1;
 export const MAX_CHANNELS = 7;
 export const DEFAULT_CHANNELS = 4;
 
-const CHANNEL_COLORS = ["#fbbf24", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#fb7185", "#60a5fa"];
+// Tektronix 2/3/4/5/6 Series default channel order: yellow, cyan, red, green, orange, blue, magenta.
+// Dark-surface variants follow bright scope phosphor tones; light variants keep the same hue order darker for contrast on white.
+export const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9"];
+export const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3"];
+const CHANNEL_COLORS = CHANNEL_COLORS_DARK;
 const WAVE_CACHE_DIR = ".waveforms";
 
 export interface ChannelDef {
@@ -20,6 +24,11 @@ export const CHANNELS: ChannelDef[] = CHANNEL_COLORS.map((color, i) => ({
   name: `信号 ${i}`,
   color,
 }));
+
+export function channelColor(index: number, dark = true): string {
+  const palette = dark ? CHANNEL_COLORS_DARK : CHANNEL_COLORS_LIGHT;
+  return palette[index % palette.length] ?? palette[0];
+}
 
 export interface ChannelRange {
   min: number;

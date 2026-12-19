@@ -192,7 +192,7 @@ test("channel legend toggles channel visibility", async () => {
 test("hidden channels in the legend turn gray", async () => {
   const app = await openScope();
   const shown = app.viewStyle("id:channel-toggle-0");
-  expect(shown?.borderColors?.[0] ?? "").toContain("fbbf24");
+  expect(shown?.borderColors?.[0] ?? "").toContain("b98200");
 
   await app.press("id:channel-toggle-0");
   const hidden = app.viewStyle("id:channel-toggle-0");
@@ -248,7 +248,7 @@ test("visible merge entry merges selected channels", async () => {
   expect(app.shows("id:merge-hint")).toBe(true);
   await app.press("id:channel-toggle-1");
   expect(app.shows("id:merge-selected-1")).toBe(true);
-  expect(app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "").toContain("22d3ee");
+  expect(app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "").toContain("0891b2");
   await app.press("id:channel-toggle-3");
   await app.press("id:channel-toggle-5");
   expect(app.shows("id:merge-selected-3")).toBe(true);
@@ -260,7 +260,7 @@ test("visible merge entry merges selected channels", async () => {
   expect(app.shows("id:channel-name-label-1")).toBe(true);
   expect(app.shows("id:channel-name-label-3")).toBe(true);
   expect(app.shows("id:channel-name-label-5")).toBe(true);
-  expect(app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "").toContain("22d3ee");
+  expect(app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "").toContain("0891b2");
 
   await app.press("id:channel-merge");
   await app.press("id:channel-toggle-0");
@@ -284,7 +284,7 @@ test("exiting merge mode restores channels", async () => {
   expect(app.shows("id:merge-selected-2")).toBe(false);
   expect(app.accessibility("id:channel-toggle-0")?.label).toBe("CH0 隐藏");
   expect(app.viewStyle("id:channel-toggle-0")?.backgroundColor ?? "").not.toContain("3b82f6");
-  expect(app.viewStyle("id:channel-toggle-0")?.borderColors?.[0] ?? "").toContain("fbbf24");
+  expect(app.viewStyle("id:channel-toggle-0")?.borderColors?.[0] ?? "").toContain("b98200");
   expect(app.shows("id:channel-label-0")).toBe(true);
   expect(app.shows("id:channel-label-2")).toBe(true);
 });
@@ -876,4 +876,26 @@ test("ellipse, arrow and freehand pen annotations use right-click tools and undo
   await app.chooseMenuItem("撤销最近标注");
   expect(plotLabel(app)).not.toContain("画笔标注（");
   expect(plotLabel(app)).toContain("指向异常");
+});
+
+test("channel colors follow Tektronix order and adapt between light and dark themes", async () => {
+  const app = await openScope();
+  const light0 = app.viewStyle("id:channel-toggle-0")?.borderColors?.[0] ?? "";
+  const light1 = app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "";
+  const light2 = app.viewStyle("id:channel-toggle-2")?.borderColors?.[0] ?? "";
+  expect(light0).toContain("b98200");
+  expect(light1).toContain("0891b2");
+  expect(light2).toContain("dc2626");
+
+  await app.press("id:theme-dark");
+  await app.waitUntil(() =>
+    (app.viewStyle("id:channel-toggle-0")?.borderColors?.[0] ?? "").includes("f6c90e"),
+  );
+  expect(app.viewStyle("id:channel-toggle-0")?.borderColors?.[0] ?? "").toContain("f6c90e");
+  expect(app.viewStyle("id:channel-toggle-1")?.borderColors?.[0] ?? "").toContain("22d3ee");
+  expect(app.viewStyle("id:channel-toggle-2")?.borderColors?.[0] ?? "").toContain("ff5a65");
+  expect(app.viewStyle("id:channel-toggle-3")?.borderColors?.[0] ?? "").toContain("32d583");
+  expect(app.viewStyle("id:channel-toggle-4")?.borderColors?.[0] ?? "").toContain("ff9f43");
+  expect(app.viewStyle("id:channel-toggle-5")?.borderColors?.[0] ?? "").toContain("5b9dff");
+  expect(app.viewStyle("id:channel-toggle-6")?.borderColors?.[0] ?? "").toContain("e879f9");
 });

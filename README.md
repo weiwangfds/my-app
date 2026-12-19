@@ -9,7 +9,7 @@ Offline oscilloscope waveform viewer built with [NSH](https://nsh.dev) (TSX + Ru
 
 - Upload CSV waveform captures asynchronously with per-file build progress, retry and failure recovery
 - Native file picker or built-in file picker fallback
-- Multi-channel stacked lanes or merged overlay, up to 7 channels
+- Multi-channel stacked lanes or merged overlay, up to 7 channels with Tektronix-style color order (yellow, cyan, red, green, orange, blue, magenta), theme-aware contrast and crisp oscilloscope trace widths
 - Drag channels to reorder, resize lanes, rename channels, hide or merge channels
 - Wheel/pinch zoom, drag pan, box zoom, reset view and per-channel auto-range
 - High-performance M4 pyramid rendering with cached tiles and adaptive preview rendering during zoom/pan
