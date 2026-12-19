@@ -1234,6 +1234,25 @@ test("offline trigger search combines conditions with AND/OR logic", async () =>
   await app.waitUntil(() => !app.shows("id:trigger-condition-1"), { timeout: 10_000 });
 });
 
+test("offline trigger search scans the full capture, not only the visible view", async () => {
+  const app = await openUploadedScope("trigger-global.csv", makeTriggerCsv(4096));
+  await app.press("id:trigger-toggle");
+  await app.waitFor("id:trigger-panel", { timeout: 20_000 });
+  await app.press("id:trigger-channel-0-1");
+  await app.clear("id:trigger-value1-0");
+  await app.type("id:trigger-value1-0", "0.5");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("41 个触发点")), {
+    timeout: 20_000,
+  });
+
+  const before = viewRange(app);
+  await app.press("id:trigger-event-0");
+  await app.waitUntil(() => viewRange(app) !== before, { timeout: 10_000 });
+  await app.wait(500);
+  const summary = app.texts().find((text) => text.includes("个触发点")) ?? "";
+  expect(summary).toContain("41 个触发点");
+});
+
 test("offline amplitude histogram plots the visible distribution", async () => {
   const app = await openUploadedScope("sine-histogram.csv", makeSineCsv(4096));
   await app.press("id:histogram-toggle");

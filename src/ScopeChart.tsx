@@ -198,6 +198,10 @@ export function ScopeChart(props: ScopeChartProps) {
     return props.view() ?? [0, m.span];
   };
   const rangeView = computed(() => currentRange());
+  const fullRangeView = computed<[number, number]>(() => {
+    const m = meta();
+    return m && m.span > 0 ? [0, m.span] : [0, 1];
+  });
 
   effect(() => {
     const m = meta();
@@ -1346,7 +1350,7 @@ export function ScopeChart(props: ScopeChartProps) {
 
       <TriggerPanel
         open={props.showTrigger}
-        range={rangeView}
+        range={fullRangeView}
         visibleChannels={props.visibleChannels}
         theme={theme}
         container={chartSize}
