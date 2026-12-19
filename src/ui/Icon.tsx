@@ -14,6 +14,7 @@ export type IconName =
   | "spectrum"
   | "trigger"
   | "histogram"
+  | "eye"
   | "math"
   | "reset"
   | "back"
@@ -171,6 +172,20 @@ export function Icon(props: IconProps) {
             cx.roundRect(6.4, 4.6, 2.0, 8.7, 0.4);
             cx.roundRect(9.6, 6.8, 2.0, 6.5, 0.4);
             stroke();
+            break;
+          }
+          case "eye": {
+            cx.beginPath();
+            cx.moveTo(1.8, 8);
+            cx.bezierCurveTo(4.1, 4.2, 11.9, 4.2, 14.2, 8);
+            cx.bezierCurveTo(11.9, 11.8, 4.1, 11.8, 1.8, 8);
+            stroke();
+            cx.beginPath();
+            cx.arc(8, 8, 2.3, 0, Math.PI * 2);
+            stroke();
+            cx.beginPath();
+            cx.arc(8, 8, 0.9, 0, Math.PI * 2);
+            cx.fill();
             break;
           }
           case "math": {

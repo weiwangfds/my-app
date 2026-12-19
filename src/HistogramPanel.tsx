@@ -7,11 +7,13 @@ import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 const WINDOW_ID = "histogram-popout";
 const HISTOGRAM_BINS = 64;
+const histogramGlobal = signal(false);
 
 export interface HistogramPanelProps {
   open: Accessor<boolean>;
   mode?: "overlay" | "window";
   range: Accessor<[number, number]>;
+  fullRange: Accessor<[number, number]>;
   visibleChannels: Accessor<boolean[]>;
   theme: Accessor<ChartTheme>;
   container: Accessor<FloatingPanelBounds>;
@@ -36,11 +38,15 @@ export function HistogramPanel(props: HistogramPanelProps) {
   });
   const request = computed<HistogramRequest | null>(() => {
     if (props.mode !== "window" && !props.open()) return null;
-    const [x0, x1] = props.range();
+    const [x0, x1] = histogramGlobal() ? props.fullRange() : props.range();
     if (!(x1 > x0)) return null;
     const ch = activeChannel();
     const revision = mathRevision();
-    return { channel: ch, range: [x0, x1], key: `${x0}|${x1}|${ch}|${revision}` };
+    return {
+      channel: ch,
+      range: [x0, x1],
+      key: `${x0}|${x1}|${ch}|${revision}|${histogramGlobal()}`,
+    };
   });
 
   let timer: number | undefined;
@@ -108,6 +114,7 @@ export function HistogramPanel(props: HistogramPanelProps) {
             open={props.open}
             mode="window"
             range={props.range}
+            fullRange={props.fullRange}
             visibleChannels={props.visibleChannels}
             theme={props.theme}
             container={props.container}
@@ -146,6 +153,68 @@ export function HistogramPanel(props: HistogramPanelProps) {
       onPopout={props.mode === "window" ? undefined : openInWindow}
       content={() => (
         <View style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+            <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+              {t("scope.histogramScope")}
+            </Text>
+            <View
+              role="button"
+              testID="histogram-scope-visible"
+              accessibilityLabel={t("scope.histogramVisible")}
+              accessibilityState={{ selected: !histogramGlobal() }}
+              onPress={() => histogramGlobal.set(false)}
+              style={{
+                paddingLeft: 7,
+                paddingRight: 7,
+                paddingTop: 3,
+                paddingBottom: 3,
+                borderRadius: 5,
+                cursor: "pointer",
+                borderWidth: 1,
+                borderColor: !histogramGlobal() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: !histogramGlobal() ? "#3b82f6" : "rgba(127,127,127,0.06)",
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontWeight: !histogramGlobal() ? "700" : "500",
+                  color: !histogramGlobal() ? "#ffffff" : token("muted-foreground"),
+                }}
+              >
+                {t("scope.histogramVisible")}
+              </Text>
+            </View>
+            <View
+              role="button"
+              testID="histogram-scope-global"
+              accessibilityLabel={t("scope.histogramGlobal")}
+              accessibilityState={{ selected: histogramGlobal() }}
+              onPress={() => histogramGlobal.set(true)}
+              style={{
+                paddingLeft: 7,
+                paddingRight: 7,
+                paddingTop: 3,
+                paddingBottom: 3,
+                borderRadius: 5,
+                cursor: "pointer",
+                borderWidth: 1,
+                borderColor: histogramGlobal() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: histogramGlobal() ? "#3b82f6" : "rgba(127,127,127,0.06)",
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontWeight: histogramGlobal() ? "700" : "500",
+                  color: histogramGlobal() ? "#ffffff" : token("muted-foreground"),
+                }}
+              >
+                {t("scope.histogramGlobal")}
+              </Text>
+            </View>
+          </View>
+
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
             <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
               {t("viewer.channels")}

@@ -51,6 +51,51 @@ const makeSineCsv = (rows: number) => {
   return `${lines.join("\n")}\n`;
 };
 
+const makeHistogramGlobalCsv = (rows: number) => {
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const wave = i < 1000 ? Math.sin((2 * Math.PI * i) / 100) : 0;
+    const pulse = i >= 3500 && i < 3505 ? 1 : 0;
+    const cells = [
+      time.toExponential(12),
+      wave.toExponential(7),
+      pulse.toExponential(7),
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+    ];
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
+const makeEyeCsv = (rows: number) => {
+  const bits = [
+    0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
+    1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1,
+  ];
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const level = bits[Math.floor(i / 50) % bits.length] ?? 0;
+    const cells = [
+      time.toExponential(12),
+      level.toExponential(7),
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+    ];
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
 const makeTriggerCsv = (rows: number) => {
   const lines: string[] = [];
   for (let i = 0; i < rows; i++) {
@@ -1276,6 +1321,52 @@ test("offline trigger search scans the full capture, not only the visible view",
   await app.waitUntil(() => viewRange(app) !== "视图 0.00 µs – 409.50 µs", { timeout: 10_000 });
   expect(viewRange(app)).toBe("视图 194.75 µs – 604.25 µs");
   expect(plotLabel(app)).toContain("触发点标记 399.5 µs");
+});
+
+test("offline histogram can switch between visible and global range", async () => {
+  const app = await openUploadedScope("histogram-global.csv", makeHistogramGlobalCsv(4096));
+  await app.press("id:trigger-toggle");
+  await app.waitFor("id:trigger-panel", { timeout: 20_000 });
+  await app.press("id:trigger-channel-0-1");
+  await app.waitFor("id:trigger-event-0", { timeout: 20_000 });
+  const before = viewRange(app);
+  await app.press("id:trigger-event-0");
+  await app.waitUntil(() => viewRange(app) !== before, { timeout: 10_000 });
+
+  await app.press("id:histogram-toggle");
+  await app.waitFor("id:histogram-panel", { timeout: 20_000 });
+  await app.waitFor("id:histogram-canvas", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("范围 0.000 – 0.000")), {
+    timeout: 20_000,
+  });
+  await app.press("id:histogram-scope-global");
+  expect(app.accessibility("id:histogram-scope-global")?.selected).toBe(true);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("范围 -1.000 – 1.000")), {
+    timeout: 20_000,
+  });
+  await app.press("id:histogram-scope-visible");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("范围 0.000 – 0.000")), {
+    timeout: 20_000,
+  });
+});
+
+test("offline eye diagram panel shows jitter metrics and traces", async () => {
+  const app = await openUploadedScope("eye.csv", makeEyeCsv(2400));
+  await app.press("id:eye-toggle");
+  await app.waitFor("id:eye-panel", { timeout: 20_000 });
+  await app.waitFor("id:eye-canvas", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("条迹线")), {
+    timeout: 20_000,
+  });
+  expect(app.value("id:eye-period")).toBe("50");
+  expect(app.value("id:eye-threshold")).toBe("0.5");
+  expect(app.accessibility("id:eye-canvas")?.label).toContain("眼图与抖动");
+  expect(app.texts()).toContain("抖动 RMS");
+  expect(app.texts()).toContain("峰峰值");
+  expect(app.texts()).toContain("眼高");
+  expect(app.texts()).toContain("眼宽");
+  await app.press("id:eye-toggle");
+  expect(app.shows("id:eye-panel")).toBe(false);
 });
 
 test("offline amplitude histogram plots the visible distribution", async () => {

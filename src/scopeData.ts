@@ -433,6 +433,22 @@ export interface AnnotationState {
   nextId: number;
 }
 
+export async function computeEye(
+  channel: number,
+  threshold: number,
+  period: number,
+  x0: number,
+  x1: number,
+): Promise<number[]> {
+  const wave = activeWave;
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= TOTAL_CHANNELS) return [];
+  try {
+    return await wave.eye(channel, threshold, period, x0, x1);
+  } catch {
+    return [];
+  }
+}
+
 export function sampleChannel(channel: number, time: number): number {
   if (!activeWave) return NaN;
   try {

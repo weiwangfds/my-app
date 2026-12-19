@@ -36,8 +36,9 @@ An offline oscilloscope waveform viewer built with [NSH](https://nsh.dev) (TSX +
 - Automatic visible-range measurements: Vpp, Vmax, Vmin, Mean, RMS, AC RMS, Frequency, Duty, Period, Rise/Fall time, Pulse widths, Top/Base/Vamp, Overshoot/Preshoot and edge counts
 - Offline FFT spectrum per visible channel: Rectangular, Hann, Hamming, Blackman-Harris and Flat-top windows, dBV plot, peak frequency/amplitude and THD
 - Virtual math channel M with A+B, A−B, A×B, A÷B, −A, |A| and A² operations; math values work with waveform lanes, cursors, auto measurements, FFT, trigger search and histograms
-- Offline oscilloscope-style trigger search over the full capture: per-channel level (> < =) or transition (from X to Y) conditions, multi-channel AND/OR combinations, click-to-jump with a dashed trigger marker, plus per-channel amplitude histograms
-- Auto measurement, FFT spectrum, trigger search, histogram and math panels can be dragged, resized, and popped out into separate native windows
+- Offline oscilloscope-style trigger search over the full capture: per-channel level (> < =) or transition (from X to Y) conditions, multi-channel AND/OR combinations, click-to-jump with a dashed trigger marker, plus per-channel amplitude histograms (visible or full capture)
+- Eye diagram and jitter analysis: folds the capture around a configurable bit period and threshold, drawing overlaid eye traces with RMS/peak-to-peak jitter, eye height and eye width
+- Auto measurement, FFT spectrum, trigger search, histogram, eye diagram and math panels can be dragged, resized, and popped out into separate native windows
 - Right-click sketch annotations: text, time range, rectangle, ellipse, arrow and freehand pen with live preview, color palette, undo, editing, deletion and per-file persistence
 - Library management: rename, delete, upload time, tags and remarks persisted locally
 - English and Simplified Chinese UI via NSH's official `nsh/i18n` and `locales/`; English is the default and the last language choice is persisted

@@ -504,6 +504,37 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
     }
 
     #[test]
+    fn eye_diagram_and_jitter_metrics() {
+        let csv = temp_file("eye.csv");
+        let wfm = temp_file("eye.wfm");
+        let bits = [
+            0u8, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0,
+            0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1,
+        ];
+        let bit_rows = 50usize;
+        write_function_csv(&csv, 2400, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = f64::from(bits[(i / bit_rows) % bits.len()]);
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let eye = super::eye::analyze_eye(&mut wave, 0, 0.5, 50.0, 0, 2400).unwrap();
+        assert!(eye.len() >= 7, "eye result {eye:?}");
+        assert!((eye[0] - 50.0).abs() < 1e-9);
+        assert!(eye[1] < 1.0, "rms jitter {}", eye[1]);
+        assert!(eye[2] < 1.0, "pp jitter {}", eye[2]);
+        assert!(eye[3] > 0.8, "eye height {}", eye[3]);
+        assert!(eye[4] > 45.0, "eye width {}", eye[4]);
+        let trace_count = eye[5] as usize;
+        let point_count = eye[6] as usize;
+        assert!(trace_count > 0 && trace_count <= 64);
+        assert_eq!(eye.len(), 7 + trace_count * point_count);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
     fn virtual_math_channel_operations_and_queries() {
         let csv = temp_file("math.csv");
         let wfm = temp_file("math.wfm");
