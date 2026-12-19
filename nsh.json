@@ -6,6 +6,7 @@
   "icon": "icon.svg",
   "theme": "theme.json",
   "appearance": "system",
+  "locales": ["zh-CN", "en"],
   "dependencies": {
     "waveform-viewer-native": {
       "path": "ext/waveform-viewer-native"

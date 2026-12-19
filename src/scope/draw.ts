@@ -12,6 +12,7 @@ import {
   type DatasetMeta,
   type MeasureState,
 } from "../scopeData";
+import { t as tr } from "nsh/i18n";
 import { Y_AXIS } from "./constants";
 import type { AnnotationPreview, BoxRect, HoverInfo, LaneAnimState, PlotRange } from "./types";
 
@@ -264,7 +265,12 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                       Math.min(xa, xb),
                       Math.max(xa, xb),
                       totalY,
-                      `${a.label}–${b.label} 总 Δt ${formatTimeValue(Math.abs(b.time - a.time), span0)}，f ${formatFrequency(Math.abs(b.time - a.time))}`
+                      tr("scope.marker.totalDt", {
+                        a: a.label,
+                        b: b.label,
+                        dt: formatTimeValue(Math.abs(b.time - a.time), span0),
+                        freq: formatFrequency(Math.abs(b.time - a.time)),
+                      })
                     );
                   }
                 }
@@ -348,7 +354,11 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                       Math.min(ya, yb),
                       Math.max(ya, yb),
                       totalX,
-                      `${a.label}–${b.label} 总 ΔV ${Math.abs(b.value - a.value).toFixed(3)}`
+                      tr("scope.marker.totalDv", {
+                        a: a.label,
+                        b: b.label,
+                        dv: Math.abs(b.value - a.value).toFixed(3),
+                      })
                     );
                   }
                 }

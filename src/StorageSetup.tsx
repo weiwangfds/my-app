@@ -1,7 +1,9 @@
 import { createMotion, Image, motions, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../icon.svg";
+import { t } from "nsh/i18n";
 import { ThemeToggle } from "./appearance";
+import { LanguageToggle } from "./i18n";
 import { primaryButton, secondaryButton } from "./ui/styles";
 
 export interface StorageSetupProps {
@@ -53,21 +55,22 @@ export function StorageSetup(props: StorageSetupProps) {
             <Image src={appIcon} style={{ width: 52, height: 52, borderRadius: 13 }} />
             <View style={{ flex: 1, flexDirection: "column", gap: 4 }}>
               <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
-                {props.editing ? "修改存储位置" : "欢迎使用示波器波形"}
+                {props.editing ? t("setup.editTitle") : t("setup.welcomeTitle")}
               </Text>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                {props.editing
-                  ? "选择新的波形文件存储目录，已有文件不会自动迁移。"
-                  : "指定波形文件存储位置，上传的波形文件都会保存在这里。"}
+                {props.editing ? t("setup.editSubtitle") : t("setup.welcomeSubtitle")}
               </Text>
             </View>
           </View>
-          <ThemeToggle />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <LanguageToggle />
+            <ThemeToggle />
+          </View>
         </View>
 
         <View style={{ flexDirection: "column", gap: 7 }}>
           <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-            存储位置
+            {t("setup.locationLabel")}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Input
@@ -88,7 +91,7 @@ export function StorageSetup(props: StorageSetupProps) {
             <View
               role="button"
               testID="storage-pick-folder"
-              accessibilityLabel="选择文件夹"
+              accessibilityLabel={t("setup.chooseFolderLabel")}
               onPress={props.onPickFolder}
               class="bg-secondary border border-border"
               style={{ ...secondaryButton, cursor: "pointer" }}
@@ -96,12 +99,12 @@ export function StorageSetup(props: StorageSetupProps) {
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
               <Text class="text-secondary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-                选择文件夹
+                {t("setup.chooseFolder")}
               </Text>
             </View>
           </View>
           <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-            支持绝对路径或以 ~ 开头，目录不存在时会自动创建。
+            {t("setup.hint")}
           </Text>
         </View>
 
@@ -128,7 +131,7 @@ export function StorageSetup(props: StorageSetupProps) {
             <View
               role="button"
               testID="storage-cancel"
-              accessibilityLabel="取消修改存储位置"
+              accessibilityLabel={t("setup.cancelEditLabel")}
               onPress={props.onCancel}
               class="bg-secondary border border-border"
               style={{ ...secondaryButton, cursor: "pointer" }}
@@ -136,14 +139,14 @@ export function StorageSetup(props: StorageSetupProps) {
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
               <Text class="text-secondary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-                取消
+                {t("common.cancel")}
               </Text>
             </View>
           ) : null}
           <View
             role="button"
             testID="storage-confirm"
-            accessibilityLabel={props.editing ? "保存存储位置" : "确认存储位置"}
+            accessibilityLabel={props.editing ? t("setup.saveLabel") : t("setup.confirmLabel")}
             onPress={props.onConfirm}
             class="bg-primary"
             style={{
@@ -155,7 +158,7 @@ export function StorageSetup(props: StorageSetupProps) {
             activeStyle={props.saving ? undefined : { transform: "scale(0.97)" }}
           >
             <Text class="text-primary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-              {props.saving ? "处理中…" : props.editing ? "保存位置" : "确认并继续"}
+              {props.saving ? t("setup.working") : props.editing ? t("setup.save") : t("setup.confirm")}
             </Text>
           </View>
         </View>

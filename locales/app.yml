@@ -1,0 +1,632 @@
+_version: 2
+
+common.cancel:
+  en: "Cancel"
+  zh-CN: "取消"
+common.save:
+  en: "Save"
+  zh-CN: "保存"
+common.delete:
+  en: "Delete"
+  zh-CN: "删除"
+common.rename:
+  en: "Rename"
+  zh-CN: "重命名"
+common.retry:
+  en: "Retry"
+  zh-CN: "重试"
+common.remove:
+  en: "Remove"
+  zh-CN: "移除"
+common.open:
+  en: "Open →"
+  zh-CN: "打开 →"
+common.tags:
+  en: "Tags"
+  zh-CN: "标签"
+common.remark:
+  en: "Remark"
+  zh-CN: "备注"
+common.listSeparator:
+  en: "; "
+  zh-CN: "；"
+common.tokenSeparator:
+  en: ", "
+  zh-CN: ","
+channel.signal:
+  en: "Signal %{index}"
+  zh-CN: "信号 %{index}"
+app.loading:
+  en: "Loading…"
+  zh-CN: "正在加载…"
+app.error.invalidPath:
+  en: "Enter a valid absolute path, or a home path starting with ~."
+  zh-CN: "请输入有效的绝对路径，或使用 ~ 开头的用户目录路径。"
+app.error.parseFailed:
+  en: "Parse failed"
+  zh-CN: "解析失败"
+app.error.csvOnly:
+  en: "Only CSV waveform files are supported"
+  zh-CN: "仅支持 CSV 波形文件"
+app.picker.csvFilter:
+  en: "Waveform files (CSV)"
+  zh-CN: "波形文件 (CSV)"
+app.error.fileTooLarge:
+  en: "File is too large"
+  zh-CN: "文件过大"
+app.import.summary:
+  en: "Imported %{count} file(s); "
+  zh-CN: "已导入 %{count} 个文件；"
+app.import.done:
+  en: "Imported and precomputed %{count} waveform file(s)"
+  zh-CN: "已导入并预计算 %{count} 个波形文件"
+app.parse.done:
+  en: "Parsed %{name}"
+  zh-CN: "已解析 %{name}"
+app.parse.error:
+  en: "%{name}: %{error}"
+  zh-CN: "%{name}：%{error}"
+app.file.nameRequired:
+  en: "File name cannot be empty"
+  zh-CN: "文件名不能为空"
+app.file.nameInvalid:
+  en: "File name cannot contain path separators"
+  zh-CN: "文件名不能包含路径分隔符"
+app.file.targetExists:
+  en: "Target file already exists: %{name}"
+  zh-CN: "目标文件已存在：%{name}"
+app.file.renamed:
+  en: "Renamed to %{name}"
+  zh-CN: "已重命名为 %{name}"
+app.file.renameFailed:
+  en: "Rename failed: %{error}"
+  zh-CN: "重命名失败：%{error}"
+app.file.deleted:
+  en: "Deleted %{name}"
+  zh-CN: "已删除 %{name}"
+app.file.deleteFailed:
+  en: "Delete failed: %{error}"
+  zh-CN: "删除失败：%{error}"
+app.meta.saved:
+  en: "Saved tags/remark for %{name}"
+  zh-CN: "已保存 %{name} 的标签/备注"
+library.title:
+  en: "Oscilloscope Waveforms"
+  zh-CN: "示波器波形"
+library.subtitle:
+  en: "Waveform library · Upload and manage offline captures"
+  zh-CN: "波形文件库 · 上传并管理离线波形"
+library.storageLocation:
+  en: "Storage location"
+  zh-CN: "存储位置"
+library.changeStorageLabel:
+  en: "Change storage location"
+  zh-CN: "修改存储位置"
+library.changeLocation:
+  en: "Change"
+  zh-CN: "修改位置"
+library.uploadTitle:
+  en: "Upload waveforms"
+  zh-CN: "上传波形"
+library.uploadHint:
+  en: "Choose CSV waveform files; Rust streams a waveform pyramid in the background before adding them to the list"
+  zh-CN: "选择 CSV 波形文件，由 Rust 后台流式预计算波形金字塔并加入列表"
+library.uploadLabel:
+  en: "Upload waveforms"
+  zh-CN: "上传波形"
+library.precomputing:
+  en: "Precomputing…"
+  zh-CN: "预计算中…"
+library.refreshLabel:
+  en: "Refresh file list"
+  zh-CN: "刷新文件列表"
+library.filesTitle:
+  en: "Waveform files"
+  zh-CN: "波形文件"
+library.reading:
+  en: "Reading file list…"
+  zh-CN: "正在读取文件列表…"
+library.cannotRead:
+  en: "Cannot read storage location"
+  zh-CN: "无法读取存储位置"
+library.empty:
+  en: "No waveform files yet"
+  zh-CN: "还没有波形文件"
+library.emptyHint:
+  en: "Click \"Upload waveforms\" above to add CSV waveform files"
+  zh-CN: "点击上方「上传波形」添加 CSV 波形文件"
+library.parseFailed:
+  en: "Parse failed: %{error}"
+  zh-CN: "解析失败：%{error}"
+library.unknownError:
+  en: "Unknown error"
+  zh-CN: "未知错误"
+library.waiting:
+  en: "Waiting to build…"
+  zh-CN: "等待解析构建…"
+library.building:
+  en: "Building %{percent}% · Available when complete"
+  zh-CN: "正在解析构建 %{percent}% · 完成后可打开"
+library.failed:
+  en: "Failed"
+  zh-CN: "失败"
+library.queued:
+  en: "Queued"
+  zh-CN: "排队中"
+library.retryBuild:
+  en: "Retry parsing %{name}"
+  zh-CN: "重试解析 %{name}"
+library.removeFailed:
+  en: "Remove failed item %{name}"
+  zh-CN: "移除解析失败项 %{name}"
+library.buildingNotOpenable:
+  en: "Not available while building"
+  zh-CN: "构建中不可打开"
+library.uploadedAt:
+  en: "Uploaded %{time}"
+  zh-CN: "上传于 %{time}"
+library.rename:
+  en: "Rename %{name}"
+  zh-CN: "重命名 %{name}"
+library.renameShort:
+  en: "Rename"
+  zh-CN: "重命名"
+library.metaLabel:
+  en: "Edit tags and remark for %{name}"
+  zh-CN: "编辑标签和备注 %{name}"
+library.metaShort:
+  en: "Tags / Remark"
+  zh-CN: "标签 / 备注"
+library.deleteLabel:
+  en: "Delete %{name}"
+  zh-CN: "删除 %{name}"
+library.deleteShort:
+  en: "Delete"
+  zh-CN: "删除"
+library.remarkPrefix:
+  en: "Remark: %{remark}"
+  zh-CN: "备注：%{remark}"
+library.newFileName:
+  en: "New file name"
+  zh-CN: "新文件名"
+library.saveFileName:
+  en: "Save file name"
+  zh-CN: "保存文件名"
+library.cancelRename:
+  en: "Cancel rename"
+  zh-CN: "取消重命名"
+library.tagsPlaceholder:
+  en: "Separate with commas or spaces, e.g. power, timing"
+  zh-CN: "用逗号或空格分隔，例如：电源, 时序"
+library.remarkPlaceholder:
+  en: "Add a note about this waveform"
+  zh-CN: "添加关于此波形的说明"
+library.saveMetaLabel:
+  en: "Save tags and remark"
+  zh-CN: "保存标签和备注"
+library.saveMetaButton:
+  en: "Save tags/remark"
+  zh-CN: "保存标签/备注"
+library.cancelMeta:
+  en: "Cancel editing tags and remark"
+  zh-CN: "取消编辑标签和备注"
+library.confirmDelete:
+  en: "Delete %{name}? This removes its waveform cache and CSV file."
+  zh-CN: "确认删除 %{name}？此操作会移除对应的波形缓存和 CSV 文件。"
+library.confirmDeleteLabel:
+  en: "Confirm delete"
+  zh-CN: "确认删除"
+library.confirmDeleteButton:
+  en: "Delete"
+  zh-CN: "确认删除"
+library.cancelDeleteLabel:
+  en: "Cancel delete"
+  zh-CN: "取消删除"
+setup.editTitle:
+  en: "Change storage location"
+  zh-CN: "修改存储位置"
+setup.welcomeTitle:
+  en: "Welcome to Oscilloscope Waveforms"
+  zh-CN: "欢迎使用示波器波形"
+setup.editSubtitle:
+  en: "Choose a new waveform storage folder; existing files will not be moved automatically."
+  zh-CN: "选择新的波形文件存储目录，已有文件不会自动迁移。"
+setup.welcomeSubtitle:
+  en: "Choose where waveform files are stored; uploaded files will be saved here."
+  zh-CN: "指定波形文件存储位置，上传的波形文件都会保存在这里。"
+setup.locationLabel:
+  en: "Storage location"
+  zh-CN: "存储位置"
+setup.chooseFolderLabel:
+  en: "Choose folder"
+  zh-CN: "选择文件夹"
+setup.chooseFolder:
+  en: "Choose folder"
+  zh-CN: "选择文件夹"
+setup.hint:
+  en: "Use an absolute path or start with ~; the folder will be created if needed."
+  zh-CN: "支持绝对路径或以 ~ 开头，目录不存在时会自动创建。"
+setup.cancelEditLabel:
+  en: "Cancel changing storage location"
+  zh-CN: "取消修改存储位置"
+setup.saveLabel:
+  en: "Save storage location"
+  zh-CN: "保存存储位置"
+setup.confirmLabel:
+  en: "Confirm storage location"
+  zh-CN: "确认存储位置"
+setup.working:
+  en: "Working…"
+  zh-CN: "处理中…"
+setup.save:
+  en: "Save location"
+  zh-CN: "保存位置"
+setup.confirm:
+  en: "Confirm and continue"
+  zh-CN: "确认并继续"
+appearance.light:
+  en: "Light"
+  zh-CN: "浅色"
+appearance.dark:
+  en: "Dark"
+  zh-CN: "深色"
+appearance.system:
+  en: "System"
+  zh-CN: "系统"
+appearance.lightTooltip:
+  en: "Light theme"
+  zh-CN: "浅色主题"
+appearance.darkTooltip:
+  en: "Dark theme"
+  zh-CN: "深色主题"
+appearance.systemTooltip:
+  en: "Follow system theme"
+  zh-CN: "跟随系统主题"
+appearance.themeLabel:
+  en: "Theme: %{mode}"
+  zh-CN: "主题：%{mode}"
+appearance.useTheme:
+  en: "Use %{mode} theme"
+  zh-CN: "使用%{mode}主题"
+appearance.systemLabel:
+  en: "Follow system"
+  zh-CN: "跟随系统"
+language.tooltip:
+  en: "Language"
+  zh-CN: "切换语言"
+language.zhShort:
+  en: "ZH"
+  zh-CN: "中"
+language.enShort:
+  en: "EN"
+  zh-CN: "EN"
+language.zh:
+  en: "中文"
+  zh-CN: "中文"
+language.en:
+  en: "English"
+  zh-CN: "English"
+language.switchZh:
+  en: "切换为中文"
+  zh-CN: "切换为中文"
+language.switchEn:
+  en: "Switch to English"
+  zh-CN: "Switch to English"
+dataset.loading:
+  en: "Loading offline data…"
+  zh-CN: "正在加载离线数据…"
+dataset.info:
+  en: "Offline data %{name} · %{rows} samples · %{channels} channels · %{span}"
+  zh-CN: "离线数据 %{name} · %{rows} 点 · %{channels} 通道 · %{span}"
+viewer.mergeWith:
+  en: "Merge with %{channel}"
+  zh-CN: "与 %{channel} 合并"
+viewer.unmerge:
+  en: "Split"
+  zh-CN: "取消合并"
+viewer.back:
+  en: "Back to file list"
+  zh-CN: "返回文件列表"
+viewer.title:
+  en: "Oscilloscope Waveform"
+  zh-CN: "示波器波形"
+viewer.separateLabel:
+  en: "Show all channels separately"
+  zh-CN: "全部分开显示"
+viewer.separate:
+  en: "Separate"
+  zh-CN: "分开显示"
+viewer.mergeAllLabel:
+  en: "Merge all channels"
+  zh-CN: "全部合并显示"
+viewer.mergeAll:
+  en: "Merge"
+  zh-CN: "合并显示"
+viewer.autoRangeOff:
+  en: "Disable auto range"
+  zh-CN: "关闭自动量程"
+viewer.autoRangeOn:
+  en: "Enable auto range"
+  zh-CN: "开启自动量程"
+viewer.boxZoomExit:
+  en: "Exit box zoom"
+  zh-CN: "退出框选放大"
+viewer.boxZoomStart:
+  en: "Box zoom"
+  zh-CN: "框选放大"
+viewer.hideStats:
+  en: "Hide auto measurements"
+  zh-CN: "隐藏自动测量"
+viewer.showStats:
+  en: "Show auto measurements"
+  zh-CN: "显示自动测量"
+viewer.autoMeasure:
+  en: "Auto measurements"
+  zh-CN: "自动测量"
+viewer.resetView:
+  en: "Reset view"
+  zh-CN: "重置视图"
+viewer.channels:
+  en: "Channels"
+  zh-CN: "通道"
+viewer.deselectMerge:
+  en: "Deselect"
+  zh-CN: "取消选择"
+viewer.selectMerge:
+  en: "Select for merge"
+  zh-CN: "选择合并"
+viewer.hide:
+  en: "Hide"
+  zh-CN: "隐藏"
+viewer.show:
+  en: "Show"
+  zh-CN: "显示"
+viewer.rename:
+  en: "Rename %{name}"
+  zh-CN: "重命名 %{name}"
+viewer.mergeExit:
+  en: "Exit merge mode"
+  zh-CN: "退出合并模式"
+viewer.mergeChannels:
+  en: "Merge channels"
+  zh-CN: "合并通道"
+viewer.mergeHint:
+  en: "Select channels to merge"
+  zh-CN: "点选要合并的通道"
+viewer.selectedPrefix:
+  en: "Selected:"
+  zh-CN: "已选："
+viewer.mergeApplyLabel:
+  en: "Merge selected channels"
+  zh-CN: "合并所选通道"
+viewer.mergeApplyCount:
+  en: "Merge selected (%{count})"
+  zh-CN: "合并所选 (%{count})"
+viewer.mergeApply:
+  en: "Merge selected"
+  zh-CN: "合并所选"
+viewer.renameChannel:
+  en: "Rename %{channel}"
+  zh-CN: "重命名 %{channel}"
+viewer.autosaved:
+  en: "Saved automatically"
+  zh-CN: "已自动保存"
+viewer.finishRename:
+  en: "Finish rename"
+  zh-CN: "完成重命名"
+viewer.finish:
+  en: "Done"
+  zh-CN: "完成"
+viewer.cancelRename:
+  en: "Cancel rename"
+  zh-CN: "取消重命名"
+viewer.timeUs:
+  en: "Time µs"
+  zh-CN: "时间 µs"
+viewer.endUs:
+  en: "End µs"
+  zh-CN: "结束 µs"
+viewer.optional:
+  en: "Optional"
+  zh-CN: "可选"
+viewer.loadFailed:
+  en: "Load failed: %{error}"
+  zh-CN: "加载失败：%{error}"
+viewer.loadingOffline:
+  en: "Loading offline data…"
+  zh-CN: "正在加载离线数据…"
+viewer.annotationPlaceholder:
+  en: "Enter annotation text"
+  zh-CN: "输入标注文字"
+viewer.annotationPlaceholderOptional:
+  en: "Enter annotation text (optional)"
+  zh-CN: "输入标注文字（可选）"
+viewer.annotationColor:
+  en: "Annotation color %{index}"
+  zh-CN: "标注颜色 %{index}"
+viewer.saveAnnotation:
+  en: "Save annotation"
+  zh-CN: "保存标注"
+viewer.cancelAnnotation:
+  en: "Cancel annotation"
+  zh-CN: "取消标注"
+viewer.editorAdd:
+  en: "Add %{shape}"
+  zh-CN: "添加%{shape}"
+viewer.editorEdit:
+  en: "Edit %{shape}"
+  zh-CN: "编辑%{shape}"
+ann.error.textRequired:
+  en: "Enter annotation text"
+  zh-CN: "请输入标注文字"
+ann.error.timeRequired:
+  en: "Enter a time (µs)"
+  zh-CN: "请输入时间（µs）"
+ann.error.timeInvalid:
+  en: "Enter a valid time (µs)"
+  zh-CN: "请输入有效的时间（µs）"
+ann.error.startOutOfRange:
+  en: "Start time is outside the waveform range"
+  zh-CN: "开始时间超出波形范围"
+ann.error.endRequired:
+  en: "Enter an end time"
+  zh-CN: "请输入结束时间"
+ann.error.endInvalid:
+  en: "Enter a valid end time (µs)"
+  zh-CN: "请输入有效的结束时间（µs）"
+ann.error.endAfterStart:
+  en: "End time must be after start time"
+  zh-CN: "结束时间必须大于开始时间"
+ann.error.endOutOfRange:
+  en: "End time is outside the waveform range"
+  zh-CN: "结束时间超出波形范围"
+ann.shape.text:
+  en: "Text annotation"
+  zh-CN: "文字标注"
+ann.shape.range:
+  en: "Range annotation"
+  zh-CN: "区间标注"
+ann.shape.rect:
+  en: "Rectangle annotation"
+  zh-CN: "矩形标注"
+ann.shape.ellipse:
+  en: "Ellipse annotation"
+  zh-CN: "椭圆标注"
+ann.shape.arrow:
+  en: "Arrow annotation"
+  zh-CN: "箭头标注"
+ann.shape.pen:
+  en: "Pen annotation"
+  zh-CN: "画笔标注"
+scope.menu.addX:
+  en: "Add X cursor line (time)"
+  zh-CN: "添加 X 光标线（时间）"
+scope.menu.addY:
+  en: "Add Y cursor line (voltage)"
+  zh-CN: "添加 Y 光标线（电压）"
+scope.menu.text:
+  en: "Text annotation (click position)…"
+  zh-CN: "文字标注（点击位置）…"
+scope.menu.rect:
+  en: "Rectangle annotation (drag to draw)…"
+  zh-CN: "矩形标注（拖动绘制）…"
+scope.menu.ellipse:
+  en: "Ellipse annotation (drag to draw)…"
+  zh-CN: "椭圆标注（拖动绘制）…"
+scope.menu.range:
+  en: "Range annotation (drag to draw)…"
+  zh-CN: "区间标注（拖动绘制）…"
+scope.menu.arrow:
+  en: "Arrow annotation (drag to draw)…"
+  zh-CN: "箭头标注（拖动绘制）…"
+scope.menu.pen:
+  en: "Pen annotation (freehand)…"
+  zh-CN: "画笔标注（自由绘制）…"
+scope.menu.editAnnotation:
+  en: "Edit annotation: %{name}"
+  zh-CN: "编辑标注：%{name}"
+scope.menu.deleteAnnotation:
+  en: "Delete annotation: %{name}"
+  zh-CN: "删除标注：%{name}"
+scope.menu.annotationList:
+  en: "Annotation list (%{count})…"
+  zh-CN: "标注列表（%{count}）…"
+scope.menu.undoAnnotation:
+  en: "Undo last annotation"
+  zh-CN: "撤销最近标注"
+scope.menu.clearAnnotations:
+  en: "Clear all annotations"
+  zh-CN: "清除全部标注"
+scope.menu.deleteCursor:
+  en: "Delete %{label}"
+  zh-CN: "删除 %{label}"
+scope.menu.clearMarkers:
+  en: "Clear all markers"
+  zh-CN: "清除全部标记"
+scope.resizeLane:
+  en: "Drag to resize channel height"
+  zh-CN: "拖动调整通道高度"
+scope.autoMeasure:
+  en: "Auto measurements"
+  zh-CN: "自动测量"
+scope.calculating:
+  en: "Calculating statistics for the current view…"
+  zh-CN: "正在计算当前视图统计…"
+scope.annotations:
+  en: "Annotations"
+  zh-CN: "标注"
+scope.annotationCount:
+  en: "%{count} items"
+  zh-CN: "%{count} 条"
+scope.annotationRightClick:
+  en: "Right-click waveform"
+  zh-CN: "右键波形操作"
+scope.annotationEmpty:
+  en: "Right-click the waveform to choose text, rectangle, ellipse, range, arrow or pen annotation tools."
+  zh-CN: "右键波形选择文字、矩形、椭圆、区间、箭头或画笔标注工具。"
+scope.editAnnotationLabel:
+  en: "Edit annotation %{name}"
+  zh-CN: "编辑标注 %{name}"
+scope.editAnnotation:
+  en: "Edit annotation"
+  zh-CN: "编辑标注"
+scope.deleteAnnotationLabel:
+  en: "Delete annotation %{name}"
+  zh-CN: "删除标注 %{name}"
+scope.deleteAnnotation:
+  en: "Delete annotation"
+  zh-CN: "删除标注"
+scope.hint.rect:
+  en: "Drag to draw a rectangle annotation; right-click to cancel"
+  zh-CN: "拖动绘制矩形标注；右键取消"
+scope.hint.ellipse:
+  en: "Drag to draw an ellipse annotation; right-click to cancel"
+  zh-CN: "拖动绘制椭圆标注；右键取消"
+scope.hint.range:
+  en: "Drag to draw a range annotation; right-click to cancel"
+  zh-CN: "拖动绘制区间标注；右键取消"
+scope.hint.arrow:
+  en: "Drag to draw an arrow annotation; right-click to cancel"
+  zh-CN: "拖动绘制箭头标注；右键取消"
+scope.hint.pen:
+  en: "Hold and drag to draw a pen annotation; right-click to cancel"
+  zh-CN: "按住拖动绘制画笔标注；右键取消"
+scope.cancelToolLabel:
+  en: "Cancel drawing annotation"
+  zh-CN: "取消绘制标注"
+scope.marker.dt:
+  en: "%{a}–%{b} Δt %{dt}, f %{freq}"
+  zh-CN: "%{a}–%{b} Δt %{dt}，f %{freq}"
+scope.marker.totalDt:
+  en: "%{a}–%{b} total Δt %{dt}, f %{freq}"
+  zh-CN: "%{a}–%{b} 总 Δt %{dt}，f %{freq}"
+scope.marker.dv:
+  en: "%{a}–%{b} ΔV %{dv}"
+  zh-CN: "%{a}–%{b} ΔV %{dv}"
+scope.marker.totalDv:
+  en: "%{a}–%{b} total ΔV %{dv}"
+  zh-CN: "%{a}–%{b} 总 ΔV %{dv}"
+scope.annotationPrefix:
+  en: "Annotations: "
+  zh-CN: "标注："
+scope.annotationItem:
+  en: "%{name} (%{time})"
+  zh-CN: "%{name}（%{time}）"
+scope.annotationItemRange:
+  en: "%{name} (%{start} – %{end})"
+  zh-CN: "%{name}（%{start} – %{end}）"
+scope.view.split:
+  en: "Split waveform view"
+  zh-CN: "分轨波形图"
+scope.view.merged:
+  en: "Merged waveform view"
+  zh-CN: "合并波形图"
+scope.view.single:
+  en: "Waveform view"
+  zh-CN: "波形图"
+scope.view.withRange:
+  en: "%{base}, view %{start} – %{end}"
+  zh-CN: "%{base}，视图 %{start} – %{end}"
+scope.view.hover:
+  en: "%{channel} %{value}, t = %{time}"
+  zh-CN: "%{channel} %{value}，t = %{time}"

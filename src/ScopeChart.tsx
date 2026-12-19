@@ -7,7 +7,6 @@ import {
   clampView,
   computeChannelStats,
   emptyMeasureState,
-  formatFrequencyHz,
   formatTimeValue,
   meta,
   prefetchView,
@@ -36,7 +35,13 @@ import {
   hitTestMeasurement,
   hitsWaveformEnvelope,
 } from "./scope/labels";
-import { annotationShapeLabel, annotationTimeLabel, hitTestAnnotation } from "./scope/annotations";
+import {
+  ANNOTATION_SHAPE_META,
+  DRAW_TOOL_SHAPES,
+  annotationDrawHint,
+  annotationShapeLabel,
+  hitTestAnnotation,
+} from "./scope/annotations";
 import {
   buildChannelLanes,
   buildLaneEntries,
@@ -51,21 +56,12 @@ import {
   totalLaneHeight,
 } from "./scope/model";
 import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
-import { Hint, Icon } from "./ui/Icon";
+import { t } from "nsh/i18n";
+import { AutoMeasurePanel } from "./AutoMeasurePanel";
+import { defaultChannelName } from "./i18n";
+import { AnnotationPanel } from "./AnnotationPanel";
 
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
-
-const formatStatVoltage = (value: number | undefined) =>
-  Number.isFinite(value) ? (value as number).toFixed(3) : "—";
-
-const annotationPanelIconButtonStyle = {
-  width: 26,
-  height: 24,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-  borderRadius: 6,
-  cursor: "pointer" as const,
-};
 
 export interface ScopeChartProps {
   groups: Signal<number[][]>;
@@ -397,44 +393,46 @@ export function ScopeChart(props: ScopeChartProps) {
       x1,
     });
     const items: MenuItem[] = [
-      { label: "添加 X 光标线（时间）", onSelect: () => addCursorLine("x", x, y) },
-      { label: "添加 Y 光标线（电压）", onSelect: () => addCursorLine("y", x, y) },
+      { label: t("scope.menu.addX"), onSelect: () => addCursorLine("x", x, y) },
+      { label: t("scope.menu.addY"), onSelect: () => addCursorLine("y", x, y) },
       { type: "separator" },
-      { label: "文字标注（点击位置）…", onSelect: () => props.onAddAnnotation(time, null, labelFy) },
-      { label: "矩形标注（拖动绘制）…", onSelect: () => props.annotationTool.set("rect") },
-      { label: "椭圆标注（拖动绘制）…", onSelect: () => props.annotationTool.set("ellipse") },
-      { label: "区间标注（拖动绘制）…", onSelect: () => props.annotationTool.set("range") },
-      { label: "箭头标注（拖动绘制）…", onSelect: () => props.annotationTool.set("arrow") },
-      { label: "画笔标注（自由绘制）…", onSelect: () => props.annotationTool.set("pen") },
+      { label: t(ANNOTATION_SHAPE_META.text.menuKey), onSelect: () => props.onAddAnnotation(time, null, labelFy) },
+      ...DRAW_TOOL_SHAPES.map((shape) => ({
+        label: t(ANNOTATION_SHAPE_META[shape].menuKey),
+        onSelect: () => props.annotationTool.set(shape),
+      })),
       { type: "separator" },
     ];
     if (annotationHit) {
       const name = annotationHit.text || annotationShapeLabel(annotationHit.shape);
       items.push(
-        { label: `编辑标注：${name}`, onSelect: () => props.onEditAnnotation(annotationHit.id) },
-        { label: `删除标注：${name}`, onSelect: () => props.onDeleteAnnotation(annotationHit.id) },
+        { label: t("scope.menu.editAnnotation", { name }), onSelect: () => props.onEditAnnotation(annotationHit.id) },
+        { label: t("scope.menu.deleteAnnotation", { name }), onSelect: () => props.onDeleteAnnotation(annotationHit.id) },
         { type: "separator" },
       );
     }
     const annotationItems = props.annotations().items;
     items.push({
-      label: `标注列表（${annotationItems.length}）…`,
+      label: t("scope.menu.annotationList", { count: annotationItems.length }),
       onSelect: () => props.annotationsOpen.set(!props.annotationsOpen()),
     });
     if (annotationItems.length > 0) {
       const latest = annotationItems.reduce((a, b) => (b.id > a.id ? b : a));
       items.push(
-        { label: "撤销最近标注", onSelect: () => props.onDeleteAnnotation(latest.id) },
-        { label: "清除全部标注", onSelect: () => props.onClearAnnotations() },
+        { label: t("scope.menu.undoAnnotation"), onSelect: () => props.onDeleteAnnotation(latest.id) },
+        { label: t("scope.menu.clearAnnotations"), onSelect: () => props.onClearAnnotations() },
       );
     }
     if (state.lines.length > 0) {
       items.push({ type: "separator" });
       for (const line of state.lines) {
-        items.push({ label: `删除 ${line.label}`, onSelect: () => removeCursorLine(line.id) });
+        items.push({ label: t("scope.menu.deleteCursor", { label: line.label }), onSelect: () => removeCursorLine(line.id) });
       }
     }
-    items.push({ type: "separator" }, { label: "清除全部标记", onSelect: () => props.measurement.set(emptyMeasureState()) });
+    items.push(
+      { type: "separator" },
+      { label: t("scope.menu.clearMarkers"), onSelect: () => props.measurement.set(emptyMeasureState()) },
+    );
     void Menu.popup(items, at).catch(() => {});
   };
 
@@ -1069,7 +1067,7 @@ export function ScopeChart(props: ScopeChartProps) {
                                 class="text-muted-foreground"
                                 style={{ fontSize: many ? 9 : 10, fontWeight: "500", color: token("muted-foreground") }}
                               >
-                                {props.channelNames()[channel()] ?? ch.name}
+                                {props.channelNames()[channel()] ?? defaultChannelName(channel())}
                               </Text>
                             </View>
                           </View>
@@ -1089,7 +1087,7 @@ export function ScopeChart(props: ScopeChartProps) {
                 <If when={idx() < total() - 1}>
                   <View
                     testID={`lane-resize-${idx() + 1}`}
-                    accessibilityLabel="拖动调整通道高度"
+                    accessibilityLabel={t("scope.resizeLane")}
                     role="button"
                     style={{
                       position: "absolute",
@@ -1285,216 +1283,20 @@ export function ScopeChart(props: ScopeChartProps) {
         }}
       />
 
-      <If when={props.showStats()}>
-        <View
-          testID="auto-measure-panel"
-          class="bg-card border border-border shadow-lg"
-          style={{
-            position: "absolute",
-            right: 10,
-            top: 10,
-            width: 318,
-            maxHeight: 420,
-            flexDirection: "column",
-            gap: 6,
-            paddingLeft: 10,
-            paddingRight: 10,
-            paddingTop: 9,
-            paddingBottom: 9,
-            borderRadius: 10,
-            overflow: "hidden",
-            zIndex: 10,
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700" }}>
-              自动测量
-            </Text>
-            <Text testID="auto-measure-range" class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
-              {statsView()?.rangeLabel ?? ""}
-            </Text>
-          </View>
-          {statsView() === null || statsView()?.loading ? (
-            <Text testID="auto-measure-loading" class="text-muted-foreground" style={{ fontSize: 11 }}>
-              正在计算当前视图统计…
-            </Text>
-          ) : (
-            <Scroll style={{ maxHeight: 330 }}>
-              <View style={{ flexDirection: "column", gap: 6 }}>
-                <Each of={statsView()?.rows ?? []} key={(row) => row.channel}>
-                  {(row) => {
-                    const r = row();
-                    const values = r.values;
-                    const name = props.channelNames()[r.channel] ?? CHANNELS[r.channel].name;
-                    return (
-                      <View
-                        testID={`auto-measure-${r.channel}`}
-                        style={{
-                          flexDirection: "column",
-                          gap: 1,
-                          paddingBottom: 5,
-                          borderBottomWidth: 1,
-                          borderBottomColor: "rgba(127,127,127,0.14)",
-                        }}
-                      >
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                          <View
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: 4,
-                              backgroundColor: channelColor(r.channel, isDark(theme())),
-                            }}
-                          />
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              fontWeight: "700",
-                              color: channelColor(r.channel, isDark(theme())),
-                            }}
-                          >
-                            {CHANNELS[r.channel].label}
-                          </Text>
-                          <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
-                            {name}
-                          </Text>
-                        </View>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
-                          {`Vpp ${formatStatVoltage(values[2])} · Vmax ${formatStatVoltage(values[1])} · Vmin ${formatStatVoltage(values[0])}`}
-                        </Text>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
-                          {`Mean ${formatStatVoltage(values[3])} · RMS ${formatStatVoltage(values[4])}`}
-                        </Text>
-                        <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
-                          {`Freq ${formatFrequencyHz(values[5] ?? NaN)} · Duty ${
-                            Number.isFinite(values[6]) ? `${(values[6] as number).toFixed(1)}%` : "—"
-                          }`}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </Scroll>
-          )}
-        </View>
-      </If>
+      <AutoMeasurePanel
+        open={props.showStats}
+        stats={statsView}
+        channelNames={props.channelNames}
+        theme={theme}
+      />
 
       <If when={props.annotationsOpen()}>
-        <View
-          testID="annotation-panel"
-          class="bg-card border border-border shadow-lg"
-          style={{
-            position: "absolute",
-            right: 10,
-            top: 10,
-            width: 318,
-            maxHeight: 420,
-            flexDirection: "column",
-            gap: 7,
-            paddingLeft: 10,
-            paddingRight: 10,
-            paddingTop: 9,
-            paddingBottom: 9,
-            borderRadius: 10,
-            overflow: "hidden",
-            zIndex: 10,
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700", color: token("card-foreground") }}>
-                标注
-              </Text>
-              <Text
-                testID="annotation-count"
-                class="text-muted-foreground"
-                style={{ fontSize: 10, fontWeight: "600", color: token("muted-foreground") }}
-              >
-                {`${props.annotations().items.length} 条`}
-              </Text>
-            </View>
-            <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
-              右键波形操作
-            </Text>
-          </View>
-
-          {props.annotations().items.length === 0 ? (
-            <Text
-              testID="annotation-empty"
-              class="text-muted-foreground"
-              style={{ fontSize: 11, lineHeight: 17, color: token("muted-foreground") }}
-            >
-              右键波形选择文字、矩形、椭圆、区间、箭头或画笔标注工具。
-            </Text>
-          ) : (
-            <Scroll style={{ maxHeight: 330 }}>
-              <View style={{ flexDirection: "column", gap: 2 }}>
-                <Each of={props.annotations().items} key={(annotation) => annotation.id}>
-                  {(annotation) => {
-                    const a = annotation();
-                    return (
-                      <View
-                        testID={`annotation-item-${a.id}`}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 7,
-                          paddingTop: 5,
-                          paddingBottom: 5,
-                          borderBottomWidth: 1,
-                          borderBottomColor: "rgba(127,127,127,0.14)",
-                        }}
-                      >
-                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: a.color }} />
-                        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                          <Text
-                            testID={`annotation-text-${a.id}`}
-                            class="text-foreground"
-                            style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}
-                          >
-                            {a.text || annotationShapeLabel(a.shape)}
-                          </Text>
-                          <Text
-                            testID={`annotation-time-${a.id}`}
-                            class="text-muted-foreground"
-                            style={{ fontSize: 10, color: token("muted-foreground") }}
-                          >
-                            {annotationTimeLabel(a, currentRange()[1] - currentRange()[0])}
-                          </Text>
-                        </View>
-                        <View
-                          role="button"
-                          testID={`annotation-edit-${a.id}`}
-                          accessibilityLabel={`编辑标注 ${a.text || annotationShapeLabel(a.shape)}`}
-                          tooltip={<Hint label="编辑标注" />}
-                          onPress={() => props.onEditAnnotation(a.id)}
-                          style={annotationPanelIconButtonStyle}
-                          hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-                          activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-                        >
-                          <Icon name="rename" size={13} color="foreground" />
-                        </View>
-                        <View
-                          role="button"
-                          testID={`annotation-delete-${a.id}`}
-                          accessibilityLabel={`删除标注 ${a.text || annotationShapeLabel(a.shape)}`}
-                          tooltip={<Hint label="删除标注" />}
-                          onPress={() => props.onDeleteAnnotation(a.id)}
-                          style={annotationPanelIconButtonStyle}
-                          hoverStyle={{ backgroundColor: "rgba(220,38,38,0.14)" }}
-                          activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-                        >
-                          <Icon name="trash" size={13} color="foreground" />
-                        </View>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </Scroll>
-          )}
-        </View>
+        <AnnotationPanel
+          annotations={props.annotations}
+          range={currentRange}
+          onEdit={props.onEditAnnotation}
+          onDelete={props.onDeleteAnnotation}
+        />
       </If>
 
       <If when={props.annotationTool() !== null}>
@@ -1519,20 +1321,12 @@ export function ScopeChart(props: ScopeChartProps) {
           }}
         >
           <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
-            {props.annotationTool() === "rect"
-              ? "拖动绘制矩形标注；右键取消"
-              : props.annotationTool() === "ellipse"
-                ? "拖动绘制椭圆标注；右键取消"
-                : props.annotationTool() === "range"
-                  ? "拖动绘制区间标注；右键取消"
-                  : props.annotationTool() === "arrow"
-                    ? "拖动绘制箭头标注；右键取消"
-                    : "按住拖动绘制画笔标注；右键取消"}
+            {t(annotationDrawHint(props.annotationTool()))}
           </Text>
           <View
             role="button"
             testID="annotation-tool-cancel"
-            accessibilityLabel="取消绘制标注"
+            accessibilityLabel={t("scope.cancelToolLabel")}
             onPress={() => {
               props.annotationTool.set(null);
               shapePreview.set(null);
@@ -1552,7 +1346,7 @@ export function ScopeChart(props: ScopeChartProps) {
             activeStyle={{ opacity: 0.72 }}
           >
             <Text class="text-foreground" style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
-              取消
+              {t("common.cancel")}
             </Text>
           </View>
         </View>

@@ -1,6 +1,8 @@
+import { t, type TranslationKey } from "nsh/i18n";
 import {
   formatTimeValue,
   type AnnotationBox,
+  type AnnotationDrawTool,
   type AnnotationPoint,
   type AnnotationShape,
   type AnnotationState,
@@ -8,9 +10,78 @@ import {
 } from "../scopeData";
 
 export const ANNOTATION_COLORS = ["#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#fb7185", "#60a5fa"];
-export const ANNOTATION_STORAGE_PREFIX = "waveform-annotations:";
+const ANNOTATION_STORAGE_PREFIX = "waveform-annotations:";
 
 const SHAPES: AnnotationShape[] = ["text", "range", "rect", "ellipse", "arrow", "pen"];
+
+export interface AnnotationShapeMeta {
+  shape: AnnotationShape;
+  labelKey: TranslationKey;
+  menuKey: TranslationKey;
+  hintKey: TranslationKey | null;
+  requiresEnd: boolean;
+  hasBox: boolean;
+  hasPoints: boolean;
+}
+
+export const ANNOTATION_SHAPE_META: Record<AnnotationShape, AnnotationShapeMeta> = {
+  text: {
+    shape: "text",
+    labelKey: "ann.shape.text",
+    menuKey: "scope.menu.text",
+    hintKey: null,
+    requiresEnd: false,
+    hasBox: false,
+    hasPoints: false,
+  },
+  range: {
+    shape: "range",
+    labelKey: "ann.shape.range",
+    menuKey: "scope.menu.range",
+    hintKey: "scope.hint.range",
+    requiresEnd: true,
+    hasBox: false,
+    hasPoints: false,
+  },
+  rect: {
+    shape: "rect",
+    labelKey: "ann.shape.rect",
+    menuKey: "scope.menu.rect",
+    hintKey: "scope.hint.rect",
+    requiresEnd: true,
+    hasBox: true,
+    hasPoints: false,
+  },
+  ellipse: {
+    shape: "ellipse",
+    labelKey: "ann.shape.ellipse",
+    menuKey: "scope.menu.ellipse",
+    hintKey: "scope.hint.ellipse",
+    requiresEnd: true,
+    hasBox: true,
+    hasPoints: false,
+  },
+  arrow: {
+    shape: "arrow",
+    labelKey: "ann.shape.arrow",
+    menuKey: "scope.menu.arrow",
+    hintKey: "scope.hint.arrow",
+    requiresEnd: false,
+    hasBox: false,
+    hasPoints: true,
+  },
+  pen: {
+    shape: "pen",
+    labelKey: "ann.shape.pen",
+    menuKey: "scope.menu.pen",
+    hintKey: "scope.hint.pen",
+    requiresEnd: false,
+    hasBox: false,
+    hasPoints: true,
+  },
+};
+
+export const DRAW_TOOL_SHAPES: AnnotationDrawTool[] = ["rect", "ellipse", "range", "arrow", "pen"];
 
 export function emptyAnnotationState(): AnnotationState {
   return { items: [], nextId: 1 };
@@ -25,20 +96,15 @@ export function serializeAnnotationState(state: AnnotationState): string {
 }
 
 export function annotationShapeLabel(shape: AnnotationShape): string {
-  switch (shape) {
-    case "range":
-      return "区间标注";
-    case "rect":
-      return "矩形标注";
-    case "ellipse":
-      return "椭圆标注";
-    case "arrow":
-      return "箭头标注";
-    case "pen":
-      return "画笔标注";
-    default:
-      return "文字标注";
-  }
+  return t(ANNOTATION_SHAPE_META[shape].labelKey);
+}
+
+export function annotationShapeNeedsEnd(shape: AnnotationShape): boolean {
+  return ANNOTATION_SHAPE_META[shape].requiresEnd;
+}
+
+export function annotationDrawHint(tool: AnnotationDrawTool | null): TranslationKey {
+  return (tool ? ANNOTATION_SHAPE_META[tool].hintKey : null) ?? "scope.hint.pen";
 }
 
 function parsePoints(raw: unknown): AnnotationPoint[] | null {

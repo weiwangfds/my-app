@@ -7,6 +7,7 @@ import {
   type DatasetMeta,
   type MeasureState,
 } from "../scopeData";
+import { t } from "nsh/i18n";
 import { annotationShapeLabel } from "./annotations";
 import { HIT_PIXELS } from "./constants";
 import type { HoverInfo, PlotHit, PlotRange } from "./types";
@@ -147,13 +148,27 @@ export function buildMarkerLabel(state: MeasureState, laneOf: number[], x0: numb
       const a = xSorted[i];
       const b = xSorted[i + 1];
       const dt = Math.abs(b.time - a.time);
-      parts.push(`${a.label}–${b.label} Δt ${formatTimeValue(dt, span)}，f ${formatFrequency(dt)}`);
+      parts.push(
+        t("scope.marker.dt", {
+          a: a.label,
+          b: b.label,
+          dt: formatTimeValue(dt, span),
+          freq: formatFrequency(dt),
+        }),
+      );
     }
     if (xSorted.length >= 3) {
       const a = xSorted[0];
       const b = xSorted[xSorted.length - 1];
       const dt = Math.abs(b.time - a.time);
-      parts.push(`${a.label}–${b.label} 总 Δt ${formatTimeValue(dt, span)}，f ${formatFrequency(dt)}`);
+      parts.push(
+        t("scope.marker.totalDt", {
+          a: a.label,
+          b: b.label,
+          dt: formatTimeValue(dt, span),
+          freq: formatFrequency(dt),
+        }),
+      );
     }
   }
   for (const line of yLines) parts.push(`${line.label} ${line.value.toFixed(3)}`);
@@ -169,15 +184,17 @@ export function buildMarkerLabel(state: MeasureState, laneOf: number[], x0: numb
     for (let i = 0; i < group.length - 1; i++) {
       const a = group[i];
       const b = group[i + 1];
-      parts.push(`${a.label}–${b.label} ΔV ${Math.abs(b.value - a.value).toFixed(3)}`);
+      parts.push(t("scope.marker.dv", { a: a.label, b: b.label, dv: Math.abs(b.value - a.value).toFixed(3) }));
     }
     if (group.length >= 3) {
       const a = group[0];
       const b = group[group.length - 1];
-      parts.push(`${a.label}–${b.label} 总 ΔV ${Math.abs(b.value - a.value).toFixed(3)}`);
+      parts.push(
+        t("scope.marker.totalDv", { a: a.label, b: b.label, dv: Math.abs(b.value - a.value).toFixed(3) }),
+      );
     }
   }
-  return parts.join("；");
+  return parts.join(t("common.listSeparator"));
 }
 
 export function buildAnnotationLabel(state: AnnotationState, x0: number, x1: number): string {
@@ -198,11 +215,15 @@ export function buildAnnotationLabel(state: AnnotationState, x0: number, x1: num
     const end = annotation.endTime;
     const name = annotation.text.trim() || annotationShapeLabel(annotation.shape);
     if (end !== null && end > annotation.time) {
-      return `${name}（${formatTimeValue(annotation.time, span)} – ${formatTimeValue(end, span)}）`;
+      return t("scope.annotationItemRange", {
+        name,
+        start: formatTimeValue(annotation.time, span),
+        end: formatTimeValue(end, span),
+      });
     }
-    return `${name}（${formatTimeValue(annotation.time, span)}）`;
+    return t("scope.annotationItem", { name, time: formatTimeValue(annotation.time, span) });
   });
-  return `标注：${parts.join("；")}`;
+  return `${t("scope.annotationPrefix")}${parts.join(t("common.listSeparator"))}`;
 }
 
 export function buildCursorLabel(
@@ -214,16 +235,33 @@ export function buildCursorLabel(
   markers: string,
   annotations = "",
 ): string {
-  const base = lanes.length > 1 ? "分轨波形图" : lanes.length === 1 && lanes[0].length > 1 ? "合并波形图" : "波形图";
+  const base =
+    lanes.length > 1
+      ? t("scope.view.split")
+      : lanes.length === 1 && lanes[0].length > 1
+        ? t("scope.view.merged")
+        : t("scope.view.single");
   if (!hasMeta) return base;
   const span = x1 - x0;
-  const parts = [`${base}，视图 ${formatTimeValue(x0, span)} – ${formatTimeValue(x1, span)}`];
+  const parts = [
+    t("scope.view.withRange", {
+      base,
+      start: formatTimeValue(x0, span),
+      end: formatTimeValue(x1, span),
+    }),
+  ];
   if (hover) {
-    parts.push(`${CHANNELS[hover.channel].label} ${hover.value.toFixed(3)}，t = ${formatTimeValue(hover.time, span)}`);
+    parts.push(
+      t("scope.view.hover", {
+        channel: CHANNELS[hover.channel].label,
+        value: hover.value.toFixed(3),
+        time: formatTimeValue(hover.time, span),
+      }),
+    );
   }
   if (markers) parts.push(markers);
   if (annotations) parts.push(annotations);
-  return parts.join("；");
+  return parts.join(t("common.listSeparator"));
 }
 
 export interface HitTestInput {

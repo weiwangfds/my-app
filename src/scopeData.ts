@@ -2,27 +2,20 @@ import { basename, dirname, join } from "path";
 import { signal } from "nsh";
 import { WaveFile, WaveFiles } from "waveform-viewer-native";
 
-export const MIN_CHANNELS = 1;
 export const MAX_CHANNELS = 7;
-export const DEFAULT_CHANNELS = 4;
 
 // Tektronix 2/3/4/5/6 Series default channel order: yellow, cyan, red, green, orange, blue, magenta.
 // Dark-surface variants follow bright scope phosphor tones; light variants keep the same hue order darker for contrast on white.
-export const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9"];
-export const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3"];
-const CHANNEL_COLORS = CHANNEL_COLORS_DARK;
+const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9"];
+const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3"];
 const WAVE_CACHE_DIR = ".waveforms";
 
 export interface ChannelDef {
   label: string;
-  name: string;
-  color: string;
 }
 
-export const CHANNELS: ChannelDef[] = CHANNEL_COLORS.map((color, i) => ({
+export const CHANNELS: ChannelDef[] = CHANNEL_COLORS_DARK.map((_, i) => ({
   label: `CH${i}`,
-  name: `信号 ${i}`,
-  color,
 }));
 
 export function channelColor(index: number, dark = true): string {

@@ -1,7 +1,9 @@
-import { createMotion, Image, motions, Scroll, signal, Text, token, View } from "nsh";
+import { createMotion, Image, locale, motions, Scroll, signal, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../icon.svg";
+import { t } from "nsh/i18n";
 import { ThemeToggle } from "./appearance";
+import { LanguageToggle } from "./i18n";
 import { Hint, Icon } from "./ui/Icon";
 import { primaryButton, secondaryButton } from "./ui/styles";
 
@@ -44,9 +46,14 @@ function formatSize(bytes: number): string {
 
 function formatTime(ms: number): string {
   if (!(ms > 0)) return "";
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return new Intl.DateTimeFormat(locale(), {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(ms));
 }
 
 
@@ -133,14 +140,17 @@ export function WaveLibrary(props: WaveLibraryProps) {
             <Image src={appIcon} style={{ width: 38, height: 38, borderRadius: 10 }} />
             <View style={{ flexDirection: "column", gap: 1 }}>
               <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
-                示波器波形
+                {t("library.title")}
               </Text>
               <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-                波形文件库 · 上传并管理离线波形
+                {t("library.subtitle")}
               </Text>
             </View>
           </View>
-          <ThemeToggle />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <LanguageToggle />
+            <ThemeToggle />
+          </View>
         </View>
 
         <View
@@ -172,7 +182,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <Text class="text-muted-foreground" style={{ fontSize: 10, fontWeight: "600" }}>
-              存储位置
+              {t("library.storageLocation")}
             </Text>
             <Text
               testID="storage-dir-label"
@@ -185,7 +195,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
           <View
             role="button"
             testID="change-storage"
-            accessibilityLabel="修改存储位置"
+            accessibilityLabel={t("library.changeStorageLabel")}
             onPress={props.onChangeStorage}
             class="bg-secondary border border-border"
             style={{ ...secondaryButton, cursor: "pointer" }}
@@ -193,7 +203,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
             activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
           >
             <Text class="text-secondary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-              修改位置
+              {t("library.changeLocation")}
             </Text>
           </View>
         </View>
@@ -225,17 +235,17 @@ export function WaveLibrary(props: WaveLibraryProps) {
           </View>
           <View style={{ flex: 1, minWidth: 200, gap: 2 }}>
             <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
-              上传波形
+              {t("library.uploadTitle")}
             </Text>
             <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-              选择 CSV 波形文件，由 Rust 后台流式预计算波形金字塔并加入列表
+              {t("library.uploadHint")}
             </Text>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <View
               role="button"
               testID="upload-wave"
-              accessibilityLabel="上传波形"
+              accessibilityLabel={t("library.uploadLabel")}
               onPress={props.onUpload}
               class="bg-primary"
               style={{
@@ -247,14 +257,14 @@ export function WaveLibrary(props: WaveLibraryProps) {
               activeStyle={props.uploading ? undefined : { transform: "scale(0.97)" }}
             >
               <Text class="text-primary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-                {props.uploading ? "预计算中…" : "上传波形"}
+                {props.uploading ? t("library.precomputing") : t("library.uploadLabel")}
               </Text>
             </View>
             <View
               role="button"
               testID="refresh-files"
-              accessibilityLabel="刷新文件列表"
-              tooltip={<Hint label="刷新文件列表" />}
+              accessibilityLabel={t("library.refreshLabel")}
+              tooltip={<Hint label={t("library.refreshLabel")} />}
               onPress={props.onRefresh}
               class="bg-secondary border border-border"
               style={{ ...iconAction, minWidth: 0, borderWidth: 1 }}
@@ -323,7 +333,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
               <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
-                波形文件
+                {t("library.filesTitle")}
               </Text>
               <View
                 class="bg-muted"
@@ -345,7 +355,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
           {props.loading ? (
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                正在读取文件列表…
+                {t("library.reading")}
               </Text>
             </View>
           ) : props.error ? (
@@ -365,7 +375,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                 </Text>
               </View>
               <Text class="text-destructive" style={{ fontSize: 13, fontWeight: "600" }}>
-                无法读取存储位置
+                {t("library.cannotRead")}
               </Text>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
                 {props.error}
@@ -375,10 +385,10 @@ export function WaveLibrary(props: WaveLibraryProps) {
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 7 }}>
               <Image src={appIcon} style={{ width: 64, height: 64, opacity: 0.4 }} />
               <Text class="text-card-foreground" style={{ fontSize: 13, fontWeight: "600" }}>
-                还没有波形文件
+                {t("library.empty")}
               </Text>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                点击上方「上传波形」添加 CSV 波形文件
+                {t("library.emptyHint")}
               </Text>
             </View>
           ) : (
@@ -391,10 +401,10 @@ export function WaveLibrary(props: WaveLibraryProps) {
                       task.status === "error" ? 100 : Math.round(Math.max(0, Math.min(1, task.progress)) * 100);
                     const statusText =
                       task.status === "error"
-                        ? `解析失败：${task.error ?? "未知错误"}`
+                        ? t("library.parseFailed", { error: task.error ?? t("library.unknownError") })
                         : task.status === "queued"
-                          ? "等待解析构建…"
-                          : `正在解析构建 ${percent}% · 完成后可打开`;
+                          ? t("library.waiting")
+                          : t("library.building", { percent });
                     return (
                       <View
                         testID={`wave-building-${task.name}`}
@@ -440,7 +450,11 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 color: task.status === "error" ? token("destructive") : token("primary"),
                               }}
                             >
-                              {task.status === "error" ? "失败" : task.status === "queued" ? "排队中" : `${percent}%`}
+                              {task.status === "error"
+                                ? t("library.failed")
+                                : task.status === "queued"
+                                  ? t("library.queued")
+                                  : `${percent}%`}
                             </Text>
                           </View>
                           <Text
@@ -481,7 +495,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             <View
                               role="button"
                               testID={`wave-build-retry-${task.name}`}
-                              accessibilityLabel={`重试解析 ${task.name}`}
+                              accessibilityLabel={t("library.retryBuild", { name: task.name })}
                               onPress={() => props.onRetryBuild(task)}
                               class="bg-secondary border border-border"
                               style={{ ...smallButton, cursor: "pointer" }}
@@ -489,26 +503,26 @@ export function WaveLibrary(props: WaveLibraryProps) {
                               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
                             >
                               <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                重试
+                                {t("common.retry")}
                               </Text>
                             </View>
                             <View
                               role="button"
                               testID={`wave-build-dismiss-${task.name}`}
-                              accessibilityLabel={`移除解析失败项 ${task.name}`}
+                              accessibilityLabel={t("library.removeFailed", { name: task.name })}
                               onPress={() => props.onDismissBuild(task)}
                               style={{ ...dangerButton, cursor: "pointer" }}
                               hoverStyle={{ backgroundColor: "rgba(220,38,38,0.16)" }}
                               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
                             >
                               <Text class="text-destructive" style={{ fontSize: 11, fontWeight: "600" }}>
-                                移除
+                                {t("common.remove")}
                               </Text>
                             </View>
                           </View>
                         ) : (
                           <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-                            构建中不可打开
+                            {t("library.buildingNotOpenable")}
                           </Text>
                         )}
                       </View>
@@ -592,11 +606,11 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 {item.name}
                               </Text>
                               <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-                                {`${formatSize(item.size)}${item.mtimeMs > 0 ? ` · 上传于 ${formatTime(item.mtimeMs)}` : ""}`}
+                                {`${formatSize(item.size)}${item.mtimeMs > 0 ? ` · ${t("library.uploadedAt", { time: formatTime(item.mtimeMs) })}` : ""}`}
                               </Text>
                             </View>
                             <Text class="text-primary" style={{ fontSize: 12, fontWeight: "600" }}>
-                              打开 →
+                              {t("common.open")}
                             </Text>
                           </View>
                           <View
@@ -611,8 +625,8 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             <View
                               role="button"
                               testID={`wave-rename-${item.name}`}
-                              accessibilityLabel={`重命名 ${item.name}`}
-                              tooltip={<Hint label="重命名" />}
+                              accessibilityLabel={t("library.rename", { name: item.name })}
+                              tooltip={<Hint label={t("library.renameShort")} />}
                               onPress={() => {
                                 closeEditors();
                                 nameDraft.set(item.name);
@@ -628,8 +642,8 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             <View
                               role="button"
                               testID={`wave-meta-${item.name}`}
-                              accessibilityLabel={`编辑标签和备注 ${item.name}`}
-                              tooltip={<Hint label="标签 / 备注" />}
+                              accessibilityLabel={t("library.metaLabel", { name: item.name })}
+                              tooltip={<Hint label={t("library.metaShort")} />}
                               onPress={() => {
                                 closeEditors();
                                 remarkDraft.set(remark);
@@ -646,8 +660,8 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             <View
                               role="button"
                               testID={`wave-delete-${item.name}`}
-                              accessibilityLabel={`删除 ${item.name}`}
-                              tooltip={<Hint label="删除" />}
+                              accessibilityLabel={t("library.deleteLabel", { name: item.name })}
+                              tooltip={<Hint label={t("library.deleteShort")} />}
                               onPress={() => {
                                 closeEditors();
                                 confirmDelete.set(item.name);
@@ -687,7 +701,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             ) : null}
                             {remark ? (
                               <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-                                {`备注：${remark}`}
+                                {t("library.remarkPrefix", { remark })}
                               </Text>
                             ) : null}
                           </View>
@@ -706,7 +720,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             }}
                           >
                             <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                              新文件名
+                              {t("library.newFileName")}
                             </Text>
                             <Input
                               testID={`wave-rename-input-${item.name}`}
@@ -729,7 +743,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             <View
                               role="button"
                               testID={`wave-rename-save-${item.name}`}
-                              accessibilityLabel="保存文件名"
+                              accessibilityLabel={t("library.saveFileName")}
                               onPress={submitRename}
                               class="bg-primary"
                               style={{
@@ -741,13 +755,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                               activeStyle={{ transform: "scale(0.97)" }}
                             >
                               <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                保存
+                                {t("common.save")}
                               </Text>
                             </View>
                             <View
                               role="button"
                               testID={`wave-rename-cancel-${item.name}`}
-                              accessibilityLabel="取消重命名"
+                              accessibilityLabel={t("library.cancelRename")}
                               onPress={() => editingName.set(null)}
                               class="bg-secondary border border-border"
                               style={{ ...smallButton, cursor: "pointer" }}
@@ -755,7 +769,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
                             >
                               <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                取消
+                                {t("common.cancel")}
                               </Text>
                             </View>
                           </View>
@@ -774,13 +788,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                           >
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                               <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", width: 52 }}>
-                                标签
+                                {t("common.tags")}
                               </Text>
                               <Input
                                 testID={`wave-tags-input-${item.name}`}
                                 class="text-foreground border border-border bg-background"
                                 value={tagsDraft()}
-                                placeholder="用逗号或空格分隔，例如：电源, 时序"
+                                placeholder={t("library.tagsPlaceholder")}
                                 onChange={(e) => tagsDraft.set(e.value)}
                                 onSubmit={submitMeta}
                                 style={{
@@ -795,13 +809,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             </View>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                               <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", width: 52 }}>
-                                备注
+                                {t("common.remark")}
                               </Text>
                               <Input
                                 testID={`wave-remark-input-${item.name}`}
                                 class="text-foreground border border-border bg-background"
                                 value={remarkDraft()}
-                                placeholder="添加关于此波形的说明"
+                                placeholder={t("library.remarkPlaceholder")}
                                 maxLength={300}
                                 onChange={(e) => remarkDraft.set(e.value)}
                                 onSubmit={submitMeta}
@@ -819,7 +833,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                               <View
                                 role="button"
                                 testID={`wave-meta-save-${item.name}`}
-                                accessibilityLabel="保存标签和备注"
+                                accessibilityLabel={t("library.saveMetaLabel")}
                                 onPress={submitMeta}
                                 class="bg-primary"
                                 style={{
@@ -831,13 +845,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 activeStyle={{ transform: "scale(0.97)" }}
                               >
                                 <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                  保存标签/备注
+                                  {t("library.saveMetaButton")}
                                 </Text>
                               </View>
                               <View
                                 role="button"
                                 testID={`wave-meta-cancel-${item.name}`}
-                                accessibilityLabel="取消编辑标签和备注"
+                                accessibilityLabel={t("library.cancelMeta")}
                                 onPress={() => editingMeta.set(null)}
                                 class="bg-secondary border border-border"
                                 style={{ ...smallButton, cursor: "pointer" }}
@@ -845,7 +859,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
                               >
                                 <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                  取消
+                                  {t("common.cancel")}
                                 </Text>
                               </View>
                             </View>
@@ -869,13 +883,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                             }}
                           >
                             <Text class="text-destructive" style={{ fontSize: 11, fontWeight: "600" }}>
-                              {`确认删除 ${item.name}？此操作会移除对应的波形缓存和 CSV 文件。`}
+                              {t("library.confirmDelete", { name: item.name })}
                             </Text>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                               <View
                                 role="button"
                                 testID={`wave-delete-confirm-button-${item.name}`}
-                                accessibilityLabel="确认删除"
+                                accessibilityLabel={t("library.confirmDeleteLabel")}
                                 onPress={() => {
                                   props.onDelete(item);
                                   confirmDelete.set(null);
@@ -886,13 +900,13 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 activeStyle={{ transform: "scale(0.97)" }}
                               >
                                 <Text class="text-primary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                  确认删除
+                                  {t("library.confirmDeleteButton")}
                                 </Text>
                               </View>
                               <View
                                 role="button"
                                 testID={`wave-delete-cancel-${item.name}`}
-                                accessibilityLabel="取消删除"
+                                accessibilityLabel={t("library.cancelDeleteLabel")}
                                 onPress={() => confirmDelete.set(null)}
                                 class="bg-secondary border border-border"
                                 style={{ ...smallButton, cursor: "pointer" }}
@@ -900,7 +914,7 @@ export function WaveLibrary(props: WaveLibraryProps) {
                                 activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
                               >
                                 <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
-                                  取消
+                                  {t("common.cancel")}
                                 </Text>
                               </View>
                             </View>

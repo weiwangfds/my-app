@@ -1,16 +1,5 @@
 import { CHANNELS } from "../scopeData";
 
-export const buttonStyle = {
-  minWidth: 34,
-  paddingLeft: 12,
-  paddingRight: 12,
-  paddingTop: 6,
-  paddingBottom: 6,
-  borderRadius: 8,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-};
-
 export const segmentedStyle = {
   flexDirection: "row" as const,
   alignItems: "center" as const,

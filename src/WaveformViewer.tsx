@@ -2,8 +2,11 @@ import { colorScheme, computed, createMotion, effect, LayoutAnimation, motions, 
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { basename } from "path";
+import { t } from "nsh/i18n";
+import { AnnotationEditor } from "./AnnotationEditor";
 import { ThemeToggle } from "./appearance";
 import { ScopeChart } from "./ScopeChart";
+import { LanguageToggle, defaultChannelName, localizeChannelName } from "./i18n";
 import { Hint, Icon } from "./ui/Icon";
 import {
   CHANNELS,
@@ -13,10 +16,7 @@ import {
   formatTimeValue,
   loadError,
   meta,
-  type AnnotationBox,
   type AnnotationDrawTool,
-  type AnnotationPoint,
-  type AnnotationShape,
   type AnnotationShapeDraft,
   type AnnotationState,
   type MeasureState,
@@ -24,7 +24,6 @@ import {
 } from "./scopeData";
 import {
   ANNOTATION_COLORS,
-  annotationShapeLabel,
   annotationStorageKey,
   emptyAnnotationState,
   parseAnnotationState,
@@ -35,11 +34,17 @@ import {
   CHANNEL_IDS,
   CHANNEL_NAMES_KEY,
   LANE_TRANSITION,
-  buttonStyle,
   iconButtonStyle,
   iconSegmentButtonStyle,
   segmentedStyle,
 } from "./viewer/config";
+import {
+  type AnnotationDraft,
+  createPointDraft,
+  createShapeDraft,
+  draftFromAnnotation,
+  validateAnnotationDraft,
+} from "./viewer/annotationDraft";
 import {
   activeWeightSum,
   countMergeGroups,
@@ -51,21 +56,6 @@ import {
   toggleChannelVisibility,
   toggleMergeSelection as toggleMergeSelectionState,
 } from "./viewer/model";
-
-interface AnnotationDraft {
-  id: number | null;
-  shape: AnnotationShape;
-  text: string;
-  timeText: string;
-  endText: string;
-  labelFy: number | null;
-  color: string;
-  box: AnnotationBox | null;
-  points: AnnotationPoint[] | null;
-}
-
-const formatAnnotationTimeInput = (us: number): string =>
-  Number.isFinite(us) ? String(Math.round(us * 1e4) / 1e4) : "0";
 
 export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const channelInk = (index: number) => channelColor(index, colorScheme() === "dark");
@@ -84,7 +74,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const visibleChannels = signal<boolean[]>(CHANNELS.map(() => true));
   const mergeMode = signal(false);
   const mergeSelection = signal<number[]>([]);
-  const channelNames = signal<string[]>(CHANNELS.map((channel) => channel.name));
+  const channelNames = signal<string[]>(CHANNELS.map((_, index) => defaultChannelName(index)));
+  const displayChannelNames = computed(() => channelNames().map((name, index) => localizeChannelName(name, index)));
   const editingChannel = signal<number | null>(null);
   const draftName = signal("");
   const nameBeforeEdit = signal("");
@@ -140,8 +131,13 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
 
   const datasetInfo = computed(() => {
     const m = meta();
-    if (!m) return "正在加载离线数据…";
-    return `离线数据 ${basename(m.path)} · ${m.rows} 点 · ${m.channels} 通道 · ${formatTimeValue(m.span, m.span)}`;
+    if (!m) return t("dataset.loading");
+    return t("dataset.info", {
+      name: basename(m.path),
+      rows: m.rows,
+      channels: m.channels,
+      span: formatTimeValue(m.span, m.span),
+    });
   });
 
   const allSeparate = computed(() => groups().every((group) => group.length <= 1));
@@ -187,7 +183,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   };
 
   const setChannelName = (index: number, name: string) => {
-    if ((channelNames()[index] ?? CHANNELS[index].name) === name) return;
+    if ((displayChannelNames()[index] ?? defaultChannelName(index)) === name) return;
     const next = channelNames().slice();
     next[index] = name;
     channelNames.set(next);
@@ -195,7 +191,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   };
 
   const startRenameChannel = (index: number) => {
-    const current = channelNames()[index] ?? CHANNELS[index].name;
+    const current = displayChannelNames()[index] ?? defaultChannelName(index);
     renameMotion.reset();
     editingChannel.set(index);
     draftName.set(current);
@@ -214,13 +210,13 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const commitRenameChannel = () => {
     const index = editingChannel();
     if (index === null) return;
-    setChannelName(index, draftName().trim() || CHANNELS[index].name);
+    setChannelName(index, draftName().trim() || defaultChannelName(index));
     editingChannel.set(null);
   };
 
   const cancelRenameChannel = () => {
     const index = editingChannel();
-    if (index !== null) setChannelName(index, nameBeforeEdit() || CHANNELS[index].name);
+    if (index !== null) setChannelName(index, nameBeforeEdit() || defaultChannelName(index));
     editingChannel.set(null);
   };
 
@@ -257,60 +253,29 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     annotationDraft.update((draft) => (draft ? { ...draft, ...patch } : draft));
   };
 
-  const openAnnotationEditor = (time: number, endTime: number | null = null, labelFy: number | null = null) => {
+  const nextAnnotationColor = () =>
+    ANNOTATION_COLORS[annotations().items.length % ANNOTATION_COLORS.length] ?? ANNOTATION_COLORS[0];
+
+  const beginAnnotationDraft = (draft: AnnotationDraft) => {
     annotationError.set(null);
     annotationTool.set(null);
     annotationMotion.reset();
-    annotationDraft.set({
-      id: null,
-      shape: "text",
-      text: "",
-      timeText: formatAnnotationTimeInput(time),
-      endText: endTime !== null ? formatAnnotationTimeInput(endTime) : "",
-      labelFy,
-      color: ANNOTATION_COLORS[annotations().items.length % ANNOTATION_COLORS.length] ?? ANNOTATION_COLORS[0],
-      box: null,
-      points: null,
-    });
+    annotationDraft.set(draft);
     void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
   };
 
+  const openAnnotationEditor = (time: number, endTime: number | null = null, labelFy: number | null = null) => {
+    beginAnnotationDraft(createPointDraft(time, endTime, labelFy, nextAnnotationColor()));
+  };
+
   const openShapeAnnotationEditor = (draft: AnnotationShapeDraft) => {
-    annotationError.set(null);
-    annotationTool.set(null);
-    annotationMotion.reset();
-    annotationDraft.set({
-      id: null,
-      shape: draft.shape,
-      text: "",
-      timeText: formatAnnotationTimeInput(draft.time),
-      endText: draft.endTime !== null ? formatAnnotationTimeInput(draft.endTime) : "",
-      labelFy: null,
-      color: ANNOTATION_COLORS[annotations().items.length % ANNOTATION_COLORS.length] ?? ANNOTATION_COLORS[0],
-      box: draft.box,
-      points: draft.points,
-    });
-    void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
+    beginAnnotationDraft(createShapeDraft(draft, nextAnnotationColor()));
   };
 
   const editAnnotation = (id: number) => {
     const item = annotations().items.find((annotation) => annotation.id === id);
     if (!item) return;
-    annotationError.set(null);
-    annotationTool.set(null);
-    annotationMotion.reset();
-    annotationDraft.set({
-      id: item.id,
-      shape: item.shape,
-      text: item.text,
-      timeText: formatAnnotationTimeInput(item.time),
-      endText: item.endTime !== null ? formatAnnotationTimeInput(item.endTime) : "",
-      labelFy: item.labelFy,
-      color: item.color,
-      box: item.box,
-      points: item.points,
-    });
-    void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
+    beginAnnotationDraft(draftFromAnnotation(item));
   };
 
   const deleteAnnotation = (id: number) => {
@@ -334,89 +299,22 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const saveAnnotationDraft = () => {
     const draft = annotationDraft();
     if (!draft) return;
-    const text = draft.text.trim();
-    if (draft.shape === "text" && !text) {
-      annotationError.set("请输入标注文字");
+    const result = validateAnnotationDraft(draft, meta()?.span ?? null);
+    if (!result.ok) {
+      annotationError.set(t(result.error));
       return;
     }
-    const startText = draft.timeText.trim();
-    if (!startText) {
-      annotationError.set("请输入时间（µs）");
-      return;
-    }
-    const startRaw = Number(startText);
-    if (!Number.isFinite(startRaw) || startRaw < 0) {
-      annotationError.set("请输入有效的时间（µs）");
-      return;
-    }
-    const m = meta();
-    if (m && startRaw > m.span) {
-      annotationError.set("开始时间超出波形范围");
-      return;
-    }
-    const needsEnd = draft.shape === "range" || draft.shape === "rect" || draft.shape === "ellipse";
-    let endTime: number | null = null;
-    const endText = draft.endText.trim();
-    if (needsEnd && !endText) {
-      annotationError.set("请输入结束时间");
-      return;
-    }
-    if (endText) {
-      const end = Number(endText);
-      if (!Number.isFinite(end)) {
-        annotationError.set("请输入有效的结束时间（µs）");
-        return;
-      }
-      if (end <= startRaw) {
-        if (draft.shape === "arrow" || draft.shape === "pen") {
-          endTime = null;
-        } else {
-          annotationError.set("结束时间必须大于开始时间");
-          return;
-        }
-      } else {
-        if (m && end > m.span) {
-          annotationError.set("结束时间超出波形范围");
-          return;
-        }
-        endTime = end;
-      }
-    }
+    const data = result.data;
     const state = annotations();
-    const labelFy = draft.shape === "text" ? draft.labelFy : null;
-    const box = draft.shape === "rect" || draft.shape === "ellipse" ? draft.box : null;
-    const points = draft.shape === "arrow" || draft.shape === "pen" ? draft.points : null;
     if (draft.id !== null) {
       commitAnnotations({
         items: state.items.map((annotation) =>
-          annotation.id === draft.id
-            ? {
-                ...annotation,
-                text,
-                shape: draft.shape,
-                time: startRaw,
-                endTime,
-                labelFy,
-                box,
-                points,
-                color: draft.color,
-              }
-            : annotation,
+          annotation.id === draft.id ? { ...annotation, ...data } : annotation,
         ),
         nextId: state.nextId,
       });
     } else {
-      const item: WaveAnnotation = {
-        id: state.nextId,
-        text,
-        shape: draft.shape,
-        time: startRaw,
-        endTime,
-        labelFy,
-        box,
-        points,
-        color: draft.color,
-      };
+      const item: WaveAnnotation = { id: state.nextId, ...data };
       commitAnnotations({ items: [...state.items, item], nextId: state.nextId + 1 });
     }
     annotationDraft.set(null);
@@ -441,11 +339,11 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const items: MenuItem[] = [];
     for (let j = 0; j < CHANNELS.length; j++) {
       if (j === index || group.includes(j)) continue;
-      items.push({ label: `与 ${CHANNELS[j].label} 合并`, onSelect: () => mergeChannels(index, j) });
+      items.push({ label: t("viewer.mergeWith", { channel: CHANNELS[j].label }), onSelect: () => mergeChannels(index, j) });
     }
     if (group.length > 1) {
       if (items.length) items.push({ type: "separator" });
-      items.push({ label: "取消合并", onSelect: () => splitChannel(index) });
+      items.push({ label: t("viewer.unmerge"), onSelect: () => splitChannel(index) });
     }
     if (items.length) void Menu.popup(items, at).catch(() => {});
   };
@@ -458,8 +356,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="back-home"
-              accessibilityLabel="返回文件列表"
-              tooltip={<Hint label="返回文件列表" />}
+              accessibilityLabel={t("viewer.back")}
+              tooltip={<Hint label={t("viewer.back")} />}
               onPress={props.onBack}
               style={{
                 ...iconButtonStyle,
@@ -478,7 +376,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             </View>
             <View style={{ width: 4, height: 22, borderRadius: 2, backgroundColor: "#3b82f6" }} />
             <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
-              示波器波形
+              {t("viewer.title")}
             </Text>
             <View
               style={{
@@ -507,9 +405,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               <View
                 role="button"
                 testID="mode-separate"
-                accessibilityLabel="全部分开显示"
+                accessibilityLabel={t("viewer.separateLabel")}
                 accessibilityState={{ selected: allSeparate() }}
-                tooltip={<Hint label="分开显示" />}
+                tooltip={<Hint label={t("viewer.separate")} />}
                 onPress={separateAll}
                 style={{
                   ...iconSegmentButtonStyle,
@@ -527,9 +425,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               <View
                 role="button"
                 testID="mode-merged"
-                accessibilityLabel="全部合并显示"
+                accessibilityLabel={t("viewer.mergeAllLabel")}
                 accessibilityState={{ selected: allMerged() }}
-                tooltip={<Hint label="合并显示" />}
+                tooltip={<Hint label={t("viewer.mergeAll")} />}
                 onPress={mergeAll}
                 style={{
                   ...iconSegmentButtonStyle,
@@ -549,9 +447,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="auto-range"
-              accessibilityLabel={autoRange() ? "关闭自动量程" : "开启自动量程"}
+              accessibilityLabel={autoRange() ? t("viewer.autoRangeOff") : t("viewer.autoRangeOn")}
               accessibilityState={{ selected: autoRange() }}
-              tooltip={<Hint label={autoRange() ? "关闭自动量程" : "开启自动量程"} />}
+              tooltip={<Hint label={autoRange() ? t("viewer.autoRangeOff") : t("viewer.autoRangeOn")} />}
               onPress={toggleAutoRange}
               style={{
                 ...iconButtonStyle,
@@ -574,9 +472,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="box-zoom"
-              accessibilityLabel={boxZoom() ? "退出框选放大" : "框选放大"}
+              accessibilityLabel={boxZoom() ? t("viewer.boxZoomExit") : t("viewer.boxZoomStart")}
               accessibilityState={{ selected: boxZoom() }}
-              tooltip={<Hint label={boxZoom() ? "退出框选放大" : "框选放大"} />}
+              tooltip={<Hint label={boxZoom() ? t("viewer.boxZoomExit") : t("viewer.boxZoomStart")} />}
               onPress={() => boxZoom.set(!boxZoom())}
               style={{
                 ...iconButtonStyle,
@@ -598,9 +496,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="stats-toggle"
-              accessibilityLabel={statsOpen() ? "隐藏自动测量" : "显示自动测量"}
+              accessibilityLabel={statsOpen() ? t("viewer.hideStats") : t("viewer.showStats")}
               accessibilityState={{ selected: statsOpen() }}
-              tooltip={<Hint label={statsOpen() ? "隐藏自动测量" : "自动测量"} />}
+              tooltip={<Hint label={statsOpen() ? t("viewer.hideStats") : t("viewer.autoMeasure")} />}
               onPress={() => {
                 const next = !statsOpen();
                 statsOpen.set(next);
@@ -629,8 +527,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="view-reset"
-              accessibilityLabel="重置视图"
-              tooltip={<Hint label="重置视图" />}
+              accessibilityLabel={t("viewer.resetView")}
+              tooltip={<Hint label={t("viewer.resetView")} />}
               onPress={() => {
                 view.set(null);
                 measurement.set(emptyMeasureState());
@@ -652,7 +550,10 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             >
               <Icon name="reset" size={15} />
             </View>
-            <ThemeToggle />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <LanguageToggle />
+              <ThemeToggle />
+            </View>
           </View>
         </View>
 
@@ -673,7 +574,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             backgroundColor: "rgba(127,127,127,0.035)",
           }}
         >
-          <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", marginRight: 1 }}>通道</Text>
+          <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", marginRight: 1 }}>
+            {t("viewer.channels")}
+          </Text>
           <Each of={CHANNEL_IDS}>
             {(index) => {
               const idx = index();
@@ -689,8 +592,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                     testID={`channel-toggle-${idx}`}
                     accessibilityLabel={
                       mergeMode()
-                        ? `${ch.label} ${mergeSelection().includes(idx) ? "取消选择" : "选择合并"}`
-                        : `${ch.label} ${visibleChannels()[idx] ? "隐藏" : "显示"}`
+                        ? `${ch.label} ${mergeSelection().includes(idx) ? t("viewer.deselectMerge") : t("viewer.selectMerge")}`
+                        : `${ch.label} ${visibleChannels()[idx] ? t("viewer.hide") : t("viewer.show")}`
                     }
                     accessibilityState={{
                       selected: mergeMode() ? mergeSelection().includes(idx) : visibleChannels()[idx],
@@ -746,7 +649,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   <View
                     role="button"
                     testID={`channel-name-${idx}`}
-                    accessibilityLabel={`重命名 ${channelNames()[idx] ?? ch.name}`}
+                    accessibilityLabel={t("viewer.rename", { name: displayChannelNames()[idx] ?? defaultChannelName(idx) })}
                     onPress={() => startRenameChannel(idx)}
                     style={{
                       paddingLeft: 7,
@@ -772,7 +675,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                         opacity: visibleChannels()[idx] ? 0.82 : 0.42,
                       }}
                     >
-                      {channelNames()[idx] ?? ch.name}
+                      {displayChannelNames()[idx] ?? defaultChannelName(idx)}
                     </Text>
                   </View>
                 </View>
@@ -782,9 +685,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
           <View
             role="button"
             testID="channel-merge"
-            accessibilityLabel={mergeMode() ? "退出合并模式" : "合并通道"}
+            accessibilityLabel={mergeMode() ? t("viewer.mergeExit") : t("viewer.mergeChannels")}
             accessibilityState={{ selected: mergeMode() }}
-            tooltip={<Hint label={mergeMode() ? "退出合并模式" : "合并通道"} />}
+            tooltip={<Hint label={mergeMode() ? t("viewer.mergeExit") : t("viewer.mergeChannels")} />}
             onPress={toggleMergeMode}
             style={{
               ...iconButtonStyle,
@@ -814,14 +717,16 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               }}
             >
             <Text testID="merge-hint" class="text-muted-foreground" style={{ fontSize: 11, marginLeft: 2 }}>
-              点选要合并的通道
+              {t("viewer.mergeHint")}
             </Text>
             <If when={mergeSelection().length > 0}>
               <View
                 testID="merge-selected"
                 style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 5 }}
               >
-                <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>已选：</Text>
+                <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                  {t("viewer.selectedPrefix")}
+                </Text>
                 <Each of={mergeSelection()}>
                   {(channel) => {
                     const ci = channel();
@@ -856,7 +761,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                           {selected.label}
                         </Text>
                         <Text style={{ fontSize: 11, color: "rgba(127,127,127,0.95)" }}>
-                          {channelNames()[ci] ?? selected.name}
+                          {displayChannelNames()[ci] ?? defaultChannelName(ci)}
                         </Text>
                       </View>
                     );
@@ -867,7 +772,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View
               role="button"
               testID="merge-apply"
-              accessibilityLabel="合并所选通道"
+              accessibilityLabel={t("viewer.mergeApplyLabel")}
               accessibilityState={{ disabled: mergeGroupCount() < 2 }}
               onPress={mergeSelected}
               style={{
@@ -892,7 +797,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   color: mergeGroupCount() < 2 ? "rgba(127,127,127,0.75)" : "#ffffff",
                 }}
               >
-                {mergeGroupCount() >= 2 ? `合并所选 (${mergeSelection().length})` : "合并所选"}
+                {mergeGroupCount() >= 2
+                  ? t("viewer.mergeApplyCount", { count: mergeSelection().length })
+                  : t("viewer.mergeApply")}
               </Text>
             </View>
             </View>
@@ -927,7 +834,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               }}
             />
             <Text testID="channel-name-editor-label" class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-              重命名 {CHANNELS[editingChannel() ?? 0].label}
+              {t("viewer.renameChannel", { channel: CHANNELS[editingChannel() ?? 0].label })}
             </Text>
             <Input
               testID="channel-name-input"
@@ -953,13 +860,13 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: "#10b981" }} />
               <Text testID="channel-name-autosave" class="text-muted-foreground" style={{ fontSize: 11 }}>
-                已自动保存
+                {t("viewer.autosaved")}
               </Text>
             </View>
             <View
               role="button"
               testID="channel-name-save"
-              accessibilityLabel="完成重命名"
+              accessibilityLabel={t("viewer.finishRename")}
               onPress={commitRenameChannel}
               style={{
                 paddingLeft: 12,
@@ -976,12 +883,12 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               hoverStyle={{ opacity: 0.88 }}
               activeStyle={{ transform: "scale(0.97)" }}
             >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>完成</Text>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>{t("viewer.finish")}</Text>
             </View>
             <View
               role="button"
               testID="channel-name-cancel"
-              accessibilityLabel="取消重命名"
+              accessibilityLabel={t("viewer.cancelRename")}
               onPress={cancelRenameChannel}
               style={{
                 paddingLeft: 12,
@@ -1000,201 +907,29 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
               activeStyle={{ transform: "scale(0.97)" }}
             >
-              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>取消</Text>
+              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>{t("common.cancel")}</Text>
             </View>
           </View>
         </If>
 
-        <If when={annotationDraft() !== null}>
-          <View
-            testID="annotation-editor"
-            style={{
-              ...annotationMotion.style,
-              flexDirection: "row",
-              alignItems: "center",
-              flexWrap: "wrap",
-              alignSelf: "flex-start",
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingTop: 8,
-              paddingBottom: 8,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: "rgba(59,130,246,0.28)",
-              backgroundColor: "rgba(59,130,246,0.06)",
-            }}
-          >
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: annotationDraft()?.color ?? ANNOTATION_COLORS[0],
-              }}
-            />
-            <Text
-              testID="annotation-editor-label"
-              class="text-foreground"
-              style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}
-            >
-              {`${annotationDraft()?.id !== null ? "编辑" : "添加"}${annotationShapeLabel(annotationDraft()?.shape ?? "text")}`}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Each of={ANNOTATION_COLORS}>
-                {(color, index) => {
-                  const swatch = color();
-                  const i = index();
-                  const selected = () => annotationDraft()?.color === swatch;
-                  return (
-                    <View
-                      role="button"
-                      testID={`annotation-color-${i}`}
-                      accessibilityLabel={`标注颜色 ${i + 1}`}
-                      accessibilityState={{ selected: selected() }}
-                      onPress={() => updateAnnotationDraft({ color: swatch })}
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: 9,
-                        backgroundColor: swatch,
-                        borderWidth: 2,
-                        borderColor: selected() ? token("foreground") : "transparent",
-                        cursor: "pointer",
-                        transform: selected() ? "scale(1.12)" : "none",
-                        transitionProperty: "all",
-                        transitionDuration: 120,
-                        transitionTimingFunction: "ease-out",
-                      }}
-                    />
-                  );
-                }}
-              </Each>
-            </View>
-            <Input
-              testID="annotation-input"
-              class="text-foreground border border-border bg-background"
-              value={annotationDraft()?.text ?? ""}
-              autoFocus
-              maxLength={80}
-              placeholder={annotationDraft()?.shape === "text" ? "输入标注文字" : "输入标注文字（可选）"}
-              onChange={(e) => updateAnnotationDraft({ text: e.value })}
-              onSubmit={saveAnnotationDraft}
-              style={{
-                width: 250,
-                height: 30,
-                paddingLeft: 9,
-                paddingRight: 9,
-                fontSize: 12,
-                borderRadius: 7,
-              }}
-            />
-            <If when={annotationDraft()?.shape !== "arrow" && annotationDraft()?.shape !== "pen"}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-                时间 µs
-              </Text>
-              <Input
-                testID="annotation-start-input"
-                class="text-foreground border border-border bg-background"
-                value={annotationDraft()?.timeText ?? ""}
-                onChange={(e) => updateAnnotationDraft({ timeText: e.value })}
-                style={{
-                  width: 92,
-                  height: 30,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  fontSize: 12,
-                  borderRadius: 7,
-                }}
-              />
-              <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-                结束 µs
-              </Text>
-              <Input
-                testID="annotation-end-input"
-                class="text-foreground border border-border bg-background"
-                value={annotationDraft()?.endText ?? ""}
-                placeholder={annotationDraft()?.shape === "text" ? "可选" : ""}
-                onChange={(e) => updateAnnotationDraft({ endText: e.value })}
-                style={{
-                  width: 92,
-                  height: 30,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  fontSize: 12,
-                  borderRadius: 7,
-                }}
-              />
-            </If>
-            <If when={annotationError() !== null}>
-              <Text
-                testID="annotation-error"
-                class="text-destructive"
-                style={{ fontSize: 11, color: token("destructive") }}
-              >
-                {annotationError()}
-              </Text>
-            </If>
-            <View
-              role="button"
-              testID="annotation-save"
-              accessibilityLabel="保存标注"
-              onPress={saveAnnotationDraft}
-              style={{
-                paddingLeft: 12,
-                paddingRight: 12,
-                paddingTop: 6,
-                paddingBottom: 6,
-                borderRadius: 7,
-                cursor: "pointer",
-                backgroundColor: "#3b82f6",
-                transitionProperty: "all",
-                transitionDuration: 140,
-                transitionTimingFunction: "ease-out",
-              }}
-              hoverStyle={{ opacity: 0.88 }}
-              activeStyle={{ transform: "scale(0.97)" }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>保存</Text>
-            </View>
-            <View
-              role="button"
-              testID="annotation-cancel"
-              accessibilityLabel="取消标注"
-              onPress={() => {
-                annotationDraft.set(null);
-                annotationError.set(null);
-              }}
-              style={{
-                paddingLeft: 12,
-                paddingRight: 12,
-                paddingTop: 6,
-                paddingBottom: 6,
-                borderRadius: 7,
-                borderWidth: 1,
-                borderColor: "rgba(127,127,127,0.2)",
-                cursor: "pointer",
-                backgroundColor: "rgba(127,127,127,0.06)",
-                transitionProperty: "all",
-                transitionDuration: 140,
-                transitionTimingFunction: "ease-out",
-              }}
-              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-              activeStyle={{ transform: "scale(0.97)" }}
-            >
-              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}>
-                取消
-              </Text>
-            </View>
-          </View>
-        </If>
+        <AnnotationEditor
+          draft={annotationDraft}
+          error={annotationError}
+          style={annotationMotion.style}
+          onChange={updateAnnotationDraft}
+          onSave={saveAnnotationDraft}
+          onCancel={() => {
+            annotationDraft.set(null);
+            annotationError.set(null);
+          }}
+        />
 
         <If
           when={meta()}
           else={
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
               <Text testID="scope-loading" class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {loadError() ? `加载失败：${loadError()}` : "正在加载离线数据…"}
+                {loadError() ? t("viewer.loadFailed", { error: loadError() ?? "" }) : t("viewer.loadingOffline")}
               </Text>
             </View>
           }
@@ -1204,7 +939,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             heights={heights}
             visibleChannels={visibleChannels}
             fitUnits={fitUnits}
-            channelNames={channelNames}
+            channelNames={displayChannelNames}
             view={view}
             measurement={measurement}
             annotations={annotations}

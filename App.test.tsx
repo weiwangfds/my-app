@@ -8,9 +8,11 @@ const openScope = async (storage?: Record<string, string>, height = 800) => {
     platform: "macos",
     width: 1080,
     height,
-    storage: { [STORAGE_DIR_KEY]: TEST_WAVEFORM_DIR, ...(storage ?? {}) },
+    locale: "zh-CN",
+    storage: { [STORAGE_DIR_KEY]: TEST_WAVEFORM_DIR, "app-language": "zh-CN", ...(storage ?? {}) },
   });
   await app.waitFor("id:home-screen", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().includes("示波器波形"));
   await app.waitFor("id:wave-file-act.csv", { timeout: 20_000 });
   await app.press("id:wave-file-act.csv");
   await app.waitFor("id:scope-chart", { timeout: 20_000 });
@@ -38,7 +40,13 @@ const onlyChannel = async (app: App, keep: number) => {
 test("first launch asks for storage location and allows changing it", async () => {
   const dir = `/tmp/nsh-wave-lib-${Date.now()}`;
   const nextDir = `${dir}-next`;
-  const app = await open("./App.tsx", { platform: "macos", width: 1080, height: 800 });
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    locale: "zh-CN",
+    storage: { "app-language": "zh-CN" },
+  });
   await app.waitFor("id:storage-setup", { timeout: 20_000 });
   expect(app.value("id:storage-path-input")).toContain("Waveforms");
 
@@ -73,8 +81,9 @@ test("theme can follow system or switch between light and dark and persists", as
     platform: "macos",
     width: 1080,
     height: 800,
+    locale: "zh-CN",
     colorScheme: "light",
-    storage: { [STORAGE_DIR_KEY]: dir },
+    storage: { [STORAGE_DIR_KEY]: dir, "app-language": "zh-CN" },
   });
   await app.waitFor("id:home-screen", { timeout: 20_000 });
   expect(app.accessibility("id:theme-system")?.selected).toBe(true);
@@ -90,8 +99,9 @@ test("theme can follow system or switch between light and dark and persists", as
     platform: "macos",
     width: 1080,
     height: 800,
+    locale: "zh-CN",
     colorScheme: "light",
-    storage: app.storage(),
+    storage: { ...app.storage(), "app-language": "zh-CN" },
   });
   await reopened.waitFor("id:home-screen", { timeout: 20_000 });
   await reopened.waitUntil(() => reopened.accessibility("id:theme-dark")?.selected === true);
@@ -109,7 +119,8 @@ test("uploaded waveform files are listed and open in the viewer", async () => {
     platform: "macos",
     width: 1080,
     height: 800,
-    storage: { [STORAGE_DIR_KEY]: dir },
+    locale: "zh-CN",
+    storage: { [STORAGE_DIR_KEY]: dir, "app-language": "zh-CN" },
   });
   await app.waitFor("id:home-screen", { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("还没有波形文件"));
@@ -898,4 +909,65 @@ test("channel colors follow Tektronix order and adapt between light and dark the
   expect(app.viewStyle("id:channel-toggle-4")?.borderColors?.[0] ?? "").toContain("ff9f43");
   expect(app.viewStyle("id:channel-toggle-5")?.borderColors?.[0] ?? "").toContain("5b9dff");
   expect(app.viewStyle("id:channel-toggle-6")?.borderColors?.[0] ?? "").toContain("e879f9");
+});
+
+test("language defaults to English, switches between Chinese and English, and persists the last choice", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    locale: "zh-CN",
+    storage: { [STORAGE_DIR_KEY]: TEST_WAVEFORM_DIR },
+  });
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().includes("Oscilloscope Waveforms"));
+  expect(app.texts()).toContain("Upload waveforms");
+  expect(app.texts()).not.toContain("示波器波形");
+  expect(app.shows("id:language-toggle")).toBe(true);
+
+  await app.waitFor("id:wave-file-act.csv", { timeout: 20_000 });
+  await app.press("id:wave-file-act.csv");
+  await app.waitFor("id:scope-chart", { timeout: 20_000 });
+  expect(app.texts()).toContain("Oscilloscope Waveform");
+  expect(app.texts()).toContain("Signal 0");
+  expect(plotLabel(app)).toContain("Split waveform view");
+
+  await app.rightClick("id:scope-plot");
+  const menu = (app.menu() ?? []).map((entry) => entry.label);
+  expect(menu).toContain("Add X cursor line (time)");
+  expect(menu).toContain("Add Y cursor line (voltage)");
+  expect(menu).toContain("Rectangle annotation (drag to draw)…");
+  await app.chooseMenuItem("Add X cursor line (time)");
+  expect(plotLabel(app)).toContain("X1 ");
+
+  await app.press("id:language-zh");
+  expect(app.texts()).toContain("示波器波形");
+  await app.waitUntil(() => plotLabel(app).includes("分轨波形图"));
+  expect(app.texts()).toContain("信号 0");
+  await app.waitUntil(() => app.storage()["app-language"] === "zh-CN");
+
+  const restoredZh = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    locale: "en-US",
+    storage: app.storage(),
+  });
+  await restoredZh.waitFor("id:home-screen", { timeout: 20_000 });
+  await restoredZh.waitUntil(() => restoredZh.texts().includes("示波器波形"));
+  expect(restoredZh.texts()).toContain("上传波形");
+  expect(restoredZh.texts()).not.toContain("Oscilloscope Waveforms");
+
+  await restoredZh.press("id:language-en");
+  await restoredZh.waitUntil(() => restoredZh.storage()["app-language"] === "en");
+  const restoredEn = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    locale: "zh-CN",
+    storage: restoredZh.storage(),
+  });
+  await restoredEn.waitFor("id:home-screen", { timeout: 20_000 });
+  await restoredEn.waitUntil(() => restoredEn.texts().includes("Oscilloscope Waveforms"));
+  expect(restoredEn.texts()).toContain("Upload waveforms");
 });

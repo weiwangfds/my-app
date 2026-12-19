@@ -7,9 +7,11 @@ import { WaveFiles } from "waveform-viewer-native";
 import { WaveLibrary, type BuildTask, type Notice, type WaveFileMeta, type WaveformFile } from "./src/Library";
 import { StorageSetup } from "./src/StorageSetup";
 import { loadAppearance } from "./src/appearance";
+import { t } from "nsh/i18n";
 import { WaveformViewer } from "./src/WaveformViewer";
 import { waveCachePath } from "./src/scopeData";
 import { annotationStorageKey } from "./src/scope/annotations";
+import { loadLanguage } from "./src/i18n";
 
 const STORAGE_DIR_KEY = "waveform-storage-dir";
 const FILE_META_KEY = "waveform-file-meta";
@@ -26,6 +28,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 function App() {
   loadAppearance();
+  loadLanguage();
   const storageLoaded = signal(false);
   const storageDir = signal<string | null>(null);
   const screen = signal<"home" | "viewer" | "settings">("home");
@@ -157,7 +160,7 @@ function App() {
     if (raw === "~") dir = homedir();
     else if (raw.startsWith("~/") || raw.startsWith("~\\")) dir = join(homedir(), raw.slice(2));
     if (!dir || !isAbsolute(dir)) {
-      storageError.set("请输入有效的绝对路径，或使用 ~ 开头的用户目录路径。");
+      storageError.set(t("app.error.invalidPath"));
       return;
     }
     storageSaving.set(true);
@@ -241,7 +244,7 @@ function App() {
         if (!task) continue;
         const result = await runBuild(dir, task);
         if (result.ok) saved += 1;
-        else errors.push(`${task.name}：${result.error ?? "解析失败"}`);
+        else errors.push(t("app.parse.error", { name: task.name, error: result.error ?? t("app.error.parseFailed") }));
       }
     };
     const workers = Math.max(1, Math.min(2, queue.length));
@@ -271,7 +274,7 @@ function App() {
         for (const sourcePath of nativePaths) {
           const name = basename(sourcePath);
           if (!name.toLowerCase().endsWith(".csv")) {
-            errors.push(`${sourcePath}：仅支持 CSV 波形文件`);
+            errors.push(t("app.parse.error", { name: sourcePath, error: t("app.error.csvOnly") }));
             continue;
           }
           const destPath = waveCachePath(join(dir, name));
@@ -297,17 +300,17 @@ function App() {
         const picked = await Picker.pickFiles({
           multiple: true,
           limit: 20,
-          filters: [{ name: "波形文件 (CSV)", extensions: ["csv"] }],
+          filters: [{ name: t("app.picker.csvFilter"), extensions: ["csv"] }],
         });
         if (!picked.length) return;
         for (const item of picked) {
           if (item.status !== "read" || !item.file) {
-            errors.push(`${item.name}：文件过大`);
+            errors.push(t("app.parse.error", { name: item.name, error: t("app.error.fileTooLarge") }));
             continue;
           }
           const name = basename(item.name);
           if (!name.toLowerCase().endsWith(".csv")) {
-            errors.push(`${item.name}：仅支持 CSV 波形文件`);
+            errors.push(t("app.parse.error", { name: item.name, error: t("app.error.csvOnly") }));
             continue;
           }
           const file = item.file;
@@ -342,7 +345,7 @@ function App() {
             toConvert.push(job.task);
           } catch (error) {
             const message = errorText(error);
-            errors.push(`${job.task.name}：${message}`);
+            errors.push(t("app.parse.error", { name: job.task.name, error: message }));
             patchBuild(job.task.id, { status: "error", error: message });
           }
         }
@@ -356,13 +359,13 @@ function App() {
         if (errors.length) {
           notice.set({
             kind: saved > 0 ? "info" : "error",
-            text: `${saved > 0 ? `已导入 ${saved} 个文件；` : ""}${errors.join("；")}`,
+            text: `${saved > 0 ? t("app.import.summary", { count: saved }) : ""}${errors.join(t("common.listSeparator"))}`,
           });
         } else if (saved > 0) {
-          notice.set({ kind: "info", text: `已导入并预计算 ${saved} 个波形文件` });
+          notice.set({ kind: "info", text: t("app.import.done", { count: saved }) });
         }
       } else if (errors.length) {
-        notice.set({ kind: "error", text: errors.join("；") });
+        notice.set({ kind: "error", text: errors.join(t("common.listSeparator")) });
       }
     } catch (error) {
       notice.set({ kind: "error", text: errorText(error) });
@@ -380,9 +383,12 @@ function App() {
     try {
       const result = await runBuild(dir, retry);
       if (result.ok) {
-        notice.set({ kind: "info", text: `已解析 ${task.name}` });
+        notice.set({ kind: "info", text: t("app.parse.done", { name: task.name }) });
       } else {
-        notice.set({ kind: "error", text: `${task.name}：${result.error ?? "解析失败"}` });
+        notice.set({
+          kind: "error",
+          text: t("app.parse.error", { name: task.name, error: result.error ?? t("app.error.parseFailed") }),
+        });
       }
     } finally {
       uploading.set(false);
@@ -400,12 +406,12 @@ function App() {
     if (!dir) return;
     let raw = nextNameRaw.trim();
     if (!raw) {
-      notice.set({ kind: "error", text: "文件名不能为空" });
+      notice.set({ kind: "error", text: t("app.file.nameRequired") });
       return;
     }
     const nextName = raw.toLowerCase().endsWith(".csv") ? raw : `${raw}.csv`;
     if (nextName === "." || nextName === ".." || /[\\/]/.test(nextName)) {
-      notice.set({ kind: "error", text: "文件名不能包含路径分隔符" });
+      notice.set({ kind: "error", text: t("app.file.nameInvalid") });
       return;
     }
     if (nextName === file.name) return;
@@ -415,7 +421,7 @@ function App() {
     const newWfm = waveCachePath(newCsv);
     try {
       if ((await exists(newCsv)) || (await exists(newWfm))) {
-        throw new Error(`目标文件已存在：${nextName}`);
+        throw new Error(t("app.file.targetExists", { name: nextName }));
       }
       let csvMoved = false;
       let wfmMoved = false;
@@ -453,9 +459,9 @@ function App() {
         // Annotation migration is best-effort; the rename itself succeeded.
       }
       await loadFiles(dir);
-      notice.set({ kind: "info", text: `已重命名为 ${nextName}` });
+      notice.set({ kind: "info", text: t("app.file.renamed", { name: nextName }) });
     } catch (error) {
-      notice.set({ kind: "error", text: `重命名失败：${errorText(error)}` });
+      notice.set({ kind: "error", text: t("app.file.renameFailed", { error: errorText(error) }) });
     }
   };
 
@@ -478,9 +484,9 @@ function App() {
       }
       await Storage.removeItem(annotationStorageKey(waveCachePath(join(dir, file.name)))).catch(() => {});
       await loadFiles(dir);
-      notice.set({ kind: "info", text: `已删除 ${file.name}` });
+      notice.set({ kind: "info", text: t("app.file.deleted", { name: file.name }) });
     } catch (error) {
-      notice.set({ kind: "error", text: `删除失败：${errorText(error)}` });
+      notice.set({ kind: "error", text: t("app.file.deleteFailed", { error: errorText(error) }) });
     }
   };
 
@@ -491,7 +497,7 @@ function App() {
     if (!remark && tags.length === 0) delete next[file.name];
     else next[file.name] = { remark, tags };
     persistFileMeta(next);
-    notice.set({ kind: "info", text: `已保存 ${file.name} 的标签/备注` });
+    notice.set({ kind: "info", text: t("app.meta.saved", { name: file.name }) });
   };
 
   const openFile = (file: WaveformFile) => {
@@ -584,7 +590,7 @@ function App() {
       >
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text testID="app-loading" class="text-muted-foreground" style={{ fontSize: 13 }}>
-            正在加载…
+            {t("app.loading")}
           </Text>
         </View>
       </If>

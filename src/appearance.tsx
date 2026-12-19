@@ -1,14 +1,32 @@
 import { setColorScheme, signal, Storage, View } from "nsh";
+import { t } from "nsh/i18n";
 import { Hint, Icon, type IconName } from "./ui/Icon";
 
 export type AppearanceMode = "light" | "dark" | "system";
 
 const APPEARANCE_KEY = "appearance-mode";
-const APPEARANCE_OPTIONS: { value: AppearanceMode; label: string; tooltip: string; icon: IconName }[] = [
-  { value: "light", label: "浅色", tooltip: "浅色主题", icon: "light" },
-  { value: "dark", label: "深色", tooltip: "深色主题", icon: "dark" },
-  { value: "system", label: "系统", tooltip: "跟随系统主题", icon: "system" },
+const APPEARANCE_OPTIONS: { value: AppearanceMode; icon: IconName }[] = [
+  { value: "light", icon: "light" },
+  { value: "dark", icon: "dark" },
+  { value: "system", icon: "system" },
 ];
+
+const appearanceLabel = (value: AppearanceMode) =>
+  value === "light" ? t("appearance.light") : value === "dark" ? t("appearance.dark") : t("appearance.system");
+
+const appearanceModeLabel = (value: AppearanceMode) =>
+  value === "light"
+    ? t("appearance.light")
+    : value === "dark"
+      ? t("appearance.dark")
+      : t("appearance.systemLabel");
+
+const appearanceTooltip = (value: AppearanceMode) =>
+  value === "light"
+    ? t("appearance.lightTooltip")
+    : value === "dark"
+      ? t("appearance.darkTooltip")
+      : t("appearance.systemTooltip");
 
 export const appearanceMode = signal<AppearanceMode>("system");
 let appearanceLoaded = false;
@@ -36,7 +54,7 @@ export function ThemeToggle() {
   return (
     <View
       testID="theme-toggle"
-      accessibilityLabel={`主题：${appearanceMode() === "light" ? "浅色" : appearanceMode() === "dark" ? "深色" : "跟随系统"}`}
+      accessibilityLabel={t("appearance.themeLabel", { mode: appearanceModeLabel(appearanceMode()) })}
       class="border border-border bg-muted/60"
       style={{
         flexDirection: "row",
@@ -54,9 +72,9 @@ export function ThemeToggle() {
             <View
               role="button"
               testID={`theme-${item.value}`}
-              accessibilityLabel={`使用${item.label}主题`}
-              accessibilityState={{ selected: active() }}
-              tooltip={<Hint label={item.tooltip} />}
+            accessibilityLabel={t("appearance.useTheme", { mode: appearanceLabel(item.value) })}
+            accessibilityState={{ selected: active() }}
+            tooltip={<Hint label={appearanceTooltip(item.value)} />}
               onPress={() => setAppearanceMode(item.value)}
               class={active() ? "bg-primary" : "bg-transparent"}
               style={{
