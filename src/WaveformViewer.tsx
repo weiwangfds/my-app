@@ -1,3 +1,4 @@
+import { basename } from "path";
 import { colorScheme, computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
@@ -10,19 +11,25 @@ import { Hint, Icon } from "./ui/Icon";
 import {
   CHANNELS,
   MATH_CHANNEL,
+  MATH_CHANNELS,
   MAX_CHANNELS,
+  REF_CHANNEL,
   TOTAL_CHANNELS,
-  applyMathChannel,
+  applyMathSlot,
+  applyReference,
   channelColor,
   emptyMeasureState,
   ensureLoaded,
   loadError,
   meta,
-  refreshMathRange,
+  referenceState,
+  refreshVirtualRanges,
   type AnnotationDrawTool,
   type AnnotationShapeDraft,
   type AnnotationState,
+  type MathConfig,
   type MeasureState,
+  type ReferenceState,
   type WaveAnnotation,
 } from "./scopeData";
 import {
@@ -61,7 +68,11 @@ import {
   toggleMergeSelection as toggleMergeSelectionState,
 } from "./viewer/model";
 
-export function WaveformViewer(props: { path: string; onBack: () => void }) {
+export function WaveformViewer(props: {
+  path: string;
+  onBack: () => void;
+  files?: { name: string; path: string }[];
+}) {
   const channelInk = (index: number) => channelColor(index, colorScheme() === "dark");
   const groups = signal<number[][]>(CHANNEL_IDS.map((index) => [index]));
   const heights = signal<number[]>(CHANNEL_IDS.map(() => 1));
@@ -92,10 +103,11 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const triggerOpen = signal(false);
   const histogramOpen = signal(false);
   const mathPanelOpen = signal(false);
-  const mathEnabled = signal(false);
-  const mathOp = signal(0);
-  const mathA = signal(0);
-  const mathB = signal(1);
+  const mathSlots = signal<MathConfig[]>([
+    { enabled: false, op: 0, a: 0, b: 1 },
+    { enabled: false, op: 0, a: 0, b: 1 },
+  ]);
+  const activeMathSlot = signal(0);
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const annotationMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
@@ -143,7 +155,16 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
       .catch(() => {});
   });
 
-  const legendChannelIds = computed(() => (mathEnabled() ? ALL_CHANNEL_IDS : CHANNEL_IDS));
+  const virtualActive = (index: number): boolean => {
+    if (index >= MATH_CHANNEL && index < REF_CHANNEL) {
+      return mathSlots()[index - MATH_CHANNEL]?.enabled === true;
+    }
+    if (index === REF_CHANNEL) return referenceState().enabled;
+    return false;
+  };
+  const legendChannelIds = computed(() =>
+    ALL_CHANNEL_IDS.filter((index) => index < MAX_CHANNELS || virtualActive(index)),
+  );
   const allSeparate = computed(() => groups().every((group) => group.length <= 1));
   const allMerged = computed(() => groups().length <= 1);
   const mergeGroupCount = computed(() => countMergeGroups(groups(), mergeSelection()));
@@ -224,68 +245,96 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     editingChannel.set(null);
   };
 
-  const updateMathOp = (op: number) => {
-    mathOp.set(op);
-    if (mathEnabled()) {
-      applyMathChannel(true, op, mathA(), mathB());
-      void refreshMathRange();
-    }
+  const enabledVirtualChannels = (
+    slots: MathConfig[] = mathSlots(),
+    ref: ReferenceState = referenceState(),
+  ): number[] => {
+    const channels: number[] = [];
+    slots.forEach((slot, index) => {
+      if (slot.enabled) channels.push(MATH_CHANNEL + index);
+    });
+    if (ref.enabled && ref.path) channels.push(REF_CHANNEL);
+    return channels;
   };
 
-  const updateMathA = (channel: number) => {
-    mathA.set(channel);
-    if (mathEnabled()) {
-      applyMathChannel(true, mathOp(), channel, mathB());
-      void refreshMathRange();
-    }
+  const refreshVirtual = (
+    slots: MathConfig[] = mathSlots(),
+    ref: ReferenceState = referenceState(),
+  ) => {
+    void refreshVirtualRanges(enabledVirtualChannels(slots, ref));
   };
 
-  const updateMathB = (channel: number) => {
-    mathB.set(channel);
-    if (mathEnabled()) {
-      applyMathChannel(true, mathOp(), mathA(), channel);
-      void refreshMathRange();
-    }
-  };
-
-  const setMathEnabled = (enabled: boolean) => {
+  const setVirtualLane = (channel: number, active: boolean) => {
     LayoutAnimation.configureNext(LANE_TRANSITION);
-    if (enabled) {
-      const nextGroups = groups().map((group) => group.slice());
-      const nextHeights = heights().slice();
-      if (!nextGroups.some((group) => group.includes(MATH_CHANNEL))) {
-        nextGroups.push([MATH_CHANNEL]);
-        nextHeights.push(1);
+    const currentGroups = groups();
+    const currentHeights = heights();
+    const nextGroups: number[][] = [];
+    const nextHeights: number[] = [];
+    for (let i = 0; i < currentGroups.length; i++) {
+      const filtered = active
+        ? currentGroups[i].slice()
+        : currentGroups[i].filter((member) => member !== channel);
+      if (filtered.length) {
+        nextGroups.push(filtered);
+        nextHeights.push(currentHeights[i] ?? 1);
       }
-      const flags = visibleChannels().map((on, index) => (index === MATH_CHANNEL ? true : on));
-      applyMathChannel(true, mathOp(), mathA(), mathB());
-      groups.set(nextGroups);
-      heights.set(nextHeights);
-      visibleChannels.set(flags);
-      mathEnabled.set(true);
-      void refreshMathRange();
-      fitUnits.set(activeWeightSum(nextGroups, nextHeights, flags));
-    } else {
-      const nextGroups: number[][] = [];
-      const nextHeights: number[] = [];
-      const currentGroups = groups();
-      const currentHeights = heights();
-      for (let i = 0; i < currentGroups.length; i++) {
-        const filtered = currentGroups[i].filter((channel) => channel !== MATH_CHANNEL);
-        if (filtered.length) {
-          nextGroups.push(filtered);
-          nextHeights.push(currentHeights[i] ?? 1);
-        }
-      }
-      const flags = visibleChannels().map((on, index) => (index === MATH_CHANNEL ? false : on));
-      applyMathChannel(false, mathOp(), mathA(), mathB());
-      groups.set(nextGroups);
-      heights.set(nextHeights);
-      visibleChannels.set(flags);
-      mathEnabled.set(false);
-      fitUnits.set(activeWeightSum(nextGroups, nextHeights, flags));
     }
+    if (active && !nextGroups.some((group) => group.includes(channel))) {
+      nextGroups.push([channel]);
+      nextHeights.push(1);
+    }
+    const flags = visibleChannels().map((on, index) => (index === channel ? active : on));
+    groups.set(nextGroups);
+    heights.set(nextHeights);
+    visibleChannels.set(flags);
+    fitUnits.set(activeWeightSum(nextGroups, nextHeights, flags));
   };
+
+  const updateMathSlot = (slot: number, patch: Partial<MathConfig>) => {
+    const current = mathSlots();
+    const previous = current[slot] ?? { enabled: false, op: 0, a: 0, b: 1 };
+    const nextConfig: MathConfig = { ...previous, ...patch };
+    const next = current.map((config, index) => (index === slot ? nextConfig : config));
+    mathSlots.set(next);
+    const channel = MATH_CHANNEL + slot;
+    if (nextConfig.enabled !== previous.enabled) {
+      setVirtualLane(channel, nextConfig.enabled);
+    }
+    applyMathSlot(slot, nextConfig);
+    refreshVirtual(next, referenceState());
+  };
+
+  const updateReference = (next: ReferenceState) => {
+    const previous = referenceState();
+    referenceState.set(next);
+    applyReference(next);
+    if (next.enabled !== previous.enabled) {
+      setVirtualLane(REF_CHANNEL, next.enabled);
+    }
+    refreshVirtual(mathSlots(), next);
+  };
+
+  const referenceFiles = computed(() => {
+    const list = props.files ?? [];
+    const currentPath = props.path.toLowerCase().endsWith(".wfm")
+      ? props.path
+      : `${props.path}.wfm`;
+    const seen = new Set<string>();
+    const out: { name: string; path: string }[] = [];
+    for (const file of list) {
+      if (!file.path || seen.has(file.path)) continue;
+      seen.add(file.path);
+      out.push({ name: file.name, path: file.path });
+    }
+    if (currentPath && !seen.has(currentPath)) {
+      out.unshift({ name: basename(currentPath), path: currentPath });
+    }
+    return out;
+  });
+
+  if (referenceState().enabled && referenceState().path) {
+    setVirtualLane(REF_CHANNEL, true);
+  }
 
   const toggleAutoRange = () => {
     const next = !autoRange();
@@ -406,7 +455,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const items: MenuItem[] = [];
     for (let j = 0; j < CHANNELS.length; j++) {
       if (j === index || group.includes(j)) continue;
-      if (j === MATH_CHANNEL && !mathEnabled()) continue;
+      if (j >= MAX_CHANNELS && !virtualActive(j)) continue;
       items.push({ label: t("viewer.mergeWith", { channel: CHANNELS[j].label }), onSelect: () => mergeChannels(index, j) });
     }
     if (group.length > 1) {
@@ -1149,19 +1198,18 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             showTrigger={triggerOpen}
             showHistogram={histogramOpen}
             showMath={mathPanelOpen}
-            mathEnabled={mathEnabled}
-            mathOp={mathOp}
-            mathA={mathA}
-            mathB={mathB}
+            mathSlots={mathSlots}
+            activeMathSlot={activeMathSlot}
+            reference={referenceState}
+            referenceFiles={referenceFiles}
             onStatsOpenChange={(open) => statsOpen.set(open)}
             onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
             onTriggerOpenChange={(open) => triggerOpen.set(open)}
             onHistogramOpenChange={(open) => histogramOpen.set(open)}
             onMathOpenChange={(open) => mathPanelOpen.set(open)}
-            onMathEnabledChange={setMathEnabled}
-            onMathOpChange={updateMathOp}
-            onMathAChange={updateMathA}
-            onMathBChange={updateMathB}
+            onActiveMathSlotChange={(slot) => activeMathSlot.set(slot)}
+            onMathSlotChange={updateMathSlot}
+            onReferenceChange={updateReference}
           />
         </If>
       </View>

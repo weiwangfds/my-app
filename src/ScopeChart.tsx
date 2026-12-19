@@ -19,7 +19,9 @@ import {
   type AnnotationShapeDraft,
   type AnnotationState,
   type CursorLine,
+  type MathConfig,
   type MeasureState,
+  type ReferenceState,
 } from "./scopeData";
 import {
   AXIS_HEIGHT,
@@ -63,7 +65,7 @@ import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
 import { TriggerPanel } from "./TriggerPanel";
 import { HistogramPanel } from "./HistogramPanel";
-import { MathPanel } from "./MathPanel";
+import { MathPanel, type ReferenceFile } from "./MathPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
 
@@ -92,19 +94,18 @@ export interface ScopeChartProps {
   showTrigger: Accessor<boolean>;
   showHistogram: Accessor<boolean>;
   showMath: Accessor<boolean>;
-  mathEnabled: Accessor<boolean>;
-  mathOp: Accessor<number>;
-  mathA: Accessor<number>;
-  mathB: Accessor<number>;
+  mathSlots: Accessor<MathConfig[]>;
+  activeMathSlot: Accessor<number>;
+  reference: Accessor<ReferenceState>;
+  referenceFiles: Accessor<ReferenceFile[]>;
   onStatsOpenChange: (open: boolean) => void;
   onSpectrumOpenChange: (open: boolean) => void;
   onTriggerOpenChange: (open: boolean) => void;
   onHistogramOpenChange: (open: boolean) => void;
   onMathOpenChange: (open: boolean) => void;
-  onMathEnabledChange: (enabled: boolean) => void;
-  onMathOpChange: (op: number) => void;
-  onMathAChange: (channel: number) => void;
-  onMathBChange: (channel: number) => void;
+  onActiveMathSlotChange: (slot: number) => void;
+  onMathSlotChange: (slot: number, patch: Partial<MathConfig>) => void;
+  onReferenceChange: (next: ReferenceState) => void;
 }
 
 type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -1383,17 +1384,16 @@ export function ScopeChart(props: ScopeChartProps) {
 
       <MathPanel
         open={props.showMath}
-        enabled={props.mathEnabled}
-        op={props.mathOp}
-        a={props.mathA}
-        b={props.mathB}
+        slots={props.mathSlots}
+        activeSlot={props.activeMathSlot}
+        reference={props.reference}
+        referenceFiles={props.referenceFiles}
         container={chartSize}
         theme={theme}
         onOpenChange={props.onMathOpenChange}
-        onEnabledChange={props.onMathEnabledChange}
-        onOpChange={props.onMathOpChange}
-        onAChange={props.onMathAChange}
-        onBChange={props.onMathBChange}
+        onActiveSlotChange={props.onActiveMathSlotChange}
+        onSlotChange={props.onMathSlotChange}
+        onReferenceChange={props.onReferenceChange}
       />
 
       <If when={props.annotationsOpen()}>

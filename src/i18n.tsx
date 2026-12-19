@@ -31,14 +31,17 @@ function selectLocale(next: string): void {
 
 export function defaultChannelName(index: number): string {
   if (index === 7) return t("channel.math");
+  if (index === 8) return t("channel.math2");
+  if (index === 9) return t("channel.reference");
   return t("channel.signal", { index });
 }
 
 export function localizeChannelName(name: string, index: number): string {
-  if (index === 7) {
-    const zhMath = t("channel.math", { locale: "zh-CN" });
-    const enMath = t("channel.math", { locale: "en" });
-    if (name === zhMath || name === enMath) return defaultChannelName(index);
+  if (index === 7 || index === 8 || index === 9) {
+    const key = index === 7 ? "channel.math" : index === 8 ? "channel.math2" : "channel.reference";
+    const zhName = t(key, { locale: "zh-CN" });
+    const enName = t(key, { locale: "en" });
+    if (name === zhName || name === enName) return defaultChannelName(index);
     return name;
   }
   const zhDefault = t("channel.signal", { index, locale: "zh-CN" });

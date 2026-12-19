@@ -21,19 +21,59 @@ const OPS = [
   { id: 2, label: "=" },
 ] as const;
 
+type TriggerMode =
+  | "level"
+  | "transition"
+  | "pulsewidth"
+  | "glitch"
+  | "runt"
+  | "dropout"
+  | "window"
+  | "slew";
+
+const MODES = [
+  { id: "level", code: 0, labelKey: "scope.triggerLevel" },
+  { id: "transition", code: 1, labelKey: "scope.triggerTransition" },
+  { id: "pulsewidth", code: 2, labelKey: "scope.triggerPulseWidth" },
+  { id: "glitch", code: 3, labelKey: "scope.triggerGlitch" },
+  { id: "runt", code: 4, labelKey: "scope.triggerRunt" },
+  { id: "dropout", code: 5, labelKey: "scope.triggerDropout" },
+  { id: "window", code: 6, labelKey: "scope.triggerWindow" },
+  { id: "slew", code: 7, labelKey: "scope.triggerSlew" },
+] as const;
+
+const MODE_CODES: Record<TriggerMode, number> = {
+  level: 0,
+  transition: 1,
+  pulsewidth: 2,
+  glitch: 3,
+  runt: 4,
+  dropout: 5,
+  window: 6,
+  slew: 7,
+};
+
 export interface TriggerCondition {
   id: number;
   channel: number;
-  mode: "level" | "transition";
+  mode: TriggerMode;
   op1: number;
   op2: number;
 }
 
+interface TriggerDraft {
+  value1: string;
+  value2: string;
+  value3: string;
+}
+
+const defaultDraft = (): TriggerDraft => ({ value1: "0", value2: "0", value3: "0" });
+
 const conditions = signal<TriggerCondition[]>([
   { id: 1, channel: 0, mode: "level", op1: 0, op2: 0 },
 ]);
-const drafts = signal<Record<number, { value1: string; value2: string }>>({
-  1: { value1: "0", value2: "0" },
+const drafts = signal<Record<number, TriggerDraft>>({
+  1: defaultDraft(),
 });
 const nextConditionId = signal(2);
 const triggerLogic = signal(0);
@@ -44,18 +84,40 @@ const updateCondition = (id: number, patch: Partial<TriggerCondition>) => {
   );
 };
 
-const updateValue = (id: number, which: "value1" | "value2", value: string) => {
+const updateValue = (id: number, which: "value1" | "value2" | "value3", value: string) => {
   drafts.update((all) => ({
     ...all,
-    [id]: { ...(all[id] ?? { value1: "0", value2: "0" }), [which]: value },
+    [id]: { ...(all[id] ?? defaultDraft()), [which]: value },
   }));
+};
+
+const selectMode = (condition: TriggerCondition, mode: TriggerMode) => {
+  updateCondition(condition.id, { mode });
+  const current = drafts()[condition.id] ?? defaultDraft();
+  const v1 = Number.parseFloat(current.value1 || "0");
+  const v2 = Number.parseFloat(current.value2 || "0");
+  const v3 = Number.parseFloat(current.value3 || "0");
+  const next = { ...current };
+  if (mode === "pulsewidth" || mode === "glitch" || mode === "dropout") {
+    if (!(v2 > 0)) next.value2 = "1";
+  } else if (mode === "runt" || mode === "window") {
+    if (!(v2 > (Number.isFinite(v1) ? v1 : 0))) {
+      next.value2 = String((Number.isFinite(v1) ? v1 : 0) + (mode === "window" ? 1 : 1));
+    }
+  } else if (mode === "slew") {
+    if (!(v2 > (Number.isFinite(v1) ? v1 : 0))) {
+      next.value2 = String((Number.isFinite(v1) ? v1 : 0) + 1);
+    }
+    if (!(v3 > 0)) next.value3 = "1";
+  }
+  drafts.update((all) => ({ ...all, [condition.id]: next }));
 };
 
 const addCondition = () => {
   if (conditions().length >= MAX_CONDITIONS) return;
   const id = nextConditionId();
   nextConditionId.set(id + 1);
-  drafts.update((all) => ({ ...all, [id]: { value1: "0", value2: "0" } }));
+  drafts.update((all) => ({ ...all, [id]: defaultDraft() }));
   conditions.update((list) => [...list, { id, channel: 0, mode: "level", op1: 0, op2: 0 }]);
 };
 
@@ -106,6 +168,73 @@ function TriggerBody(props: {
       (index) => index < MAX_CHANNELS || props.visibleChannels()[index],
     ),
   );
+
+  const choiceButtons = (
+    index: number,
+    labels: [string, string],
+    cond: TriggerCondition,
+  ) => (
+    <Each of={[0, 1]}>
+      {(item) => {
+        const choice = item();
+        const active = () => cond.op2 === choice;
+        return (
+          <View
+            role="button"
+            testID={`trigger-choice-${index}-${choice}`}
+            accessibilityLabel={labels[choice]}
+            accessibilityState={{ selected: active() }}
+            onPress={() => updateCondition(cond.id, { op2: choice })}
+            style={{
+              paddingLeft: 7,
+              paddingRight: 7,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 5,
+              cursor: "pointer",
+              borderWidth: 1,
+              borderColor: active() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+              backgroundColor: active() ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
+            }}
+          >
+            <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+              {labels[choice]}
+            </Text>
+          </View>
+        );
+      }}
+    </Each>
+  );
+
+  const draftInput = (index: number, which: "value1" | "value2" | "value3", cond: TriggerCondition) => (
+    <Input
+      testID={`trigger-${which}-${index}`}
+      class="text-foreground border border-border bg-background"
+      defaultValue={drafts()[cond.id]?.[which] ?? "0"}
+      onChange={(e) => updateValue(cond.id, which, e.value)}
+      style={{
+        width: 68,
+        height: 25,
+        paddingLeft: 7,
+        paddingRight: 7,
+        fontSize: 11,
+        borderRadius: 5,
+      }}
+    />
+  );
+
+  const paramLabel = (key: Parameters<typeof t>[0]) => (
+    <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+      {t(key)}
+    </Text>
+  );
+
+  const polarityLabels = (mode: TriggerMode): [string, string] => {
+    if (mode === "runt") return [t("scope.triggerPositive"), t("scope.triggerNegative")];
+    if (mode === "window") return [t("scope.triggerInside"), t("scope.triggerOutside")];
+    if (mode === "slew") return [t("scope.triggerRising"), t("scope.triggerFalling")];
+    return [t("scope.triggerHigh"), t("scope.triggerLow")];
+  };
 
   const opButtons = (index: number, which: "op1" | "op2", cond: TriggerCondition) => (
     <Each of={OPS}>
@@ -328,92 +457,88 @@ function TriggerBody(props: {
                   </View>
 
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                    <View
-                      role="button"
-                      testID={`trigger-mode-level-${i}`}
-                      accessibilityLabel={t("scope.triggerLevel")}
-                      accessibilityState={{ selected: cond.mode === "level" }}
-                      onPress={() => updateCondition(cond.id, { mode: "level" })}
-                      style={{
-                        paddingLeft: 6,
-                        paddingRight: 6,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: 5,
-                        cursor: "pointer",
-                        borderWidth: 1,
-                        borderColor: cond.mode === "level" ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                        backgroundColor: cond.mode === "level" ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
+                    <Each of={MODES}>
+                      {(item) => {
+                        const option = item();
+                        const active = () => cond.mode === option.id;
+                        return (
+                          <View
+                            role="button"
+                            testID={`trigger-mode-${option.id}-${i}`}
+                            accessibilityLabel={t(option.labelKey)}
+                            accessibilityState={{ selected: active() }}
+                            onPress={() => selectMode(cond, option.id)}
+                            style={{
+                              paddingLeft: 6,
+                              paddingRight: 6,
+                              paddingTop: 2,
+                              paddingBottom: 2,
+                              borderRadius: 5,
+                              cursor: "pointer",
+                              borderWidth: 1,
+                              borderColor: active() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                              backgroundColor: active() ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
+                            }}
+                          >
+                            <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+                              {t(option.labelKey)}
+                            </Text>
+                          </View>
+                        );
                       }}
-                    >
-                      <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
-                        {t("scope.triggerLevel")}
-                      </Text>
-                    </View>
-                    <View
-                      role="button"
-                      testID={`trigger-mode-transition-${i}`}
-                      accessibilityLabel={t("scope.triggerTransition")}
-                      accessibilityState={{ selected: cond.mode === "transition" }}
-                      onPress={() => updateCondition(cond.id, { mode: "transition" })}
-                      style={{
-                        paddingLeft: 6,
-                        paddingRight: 6,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: 5,
-                        cursor: "pointer",
-                        borderWidth: 1,
-                        borderColor: cond.mode === "transition" ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                        backgroundColor: cond.mode === "transition" ? "rgba(59,130,246,0.18)" : "rgba(127,127,127,0.06)",
-                      }}
-                    >
-                      <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
-                        {t("scope.triggerTransition")}
-                      </Text>
-                    </View>
+                    </Each>
                   </View>
 
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                    <If when={cond.mode === "transition"}>
-                      <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
-                        {t("scope.triggerFrom")}
-                      </Text>
+                    <If when={cond.mode === "level"}>
+                      {opButtons(i, "op1", cond)}
+                      {draftInput(i, "value1", cond)}
                     </If>
-                    {opButtons(i, "op1", cond)}
-                    <Input
-                      testID={`trigger-value1-${i}`}
-                      class="text-foreground border border-border bg-background"
-                      defaultValue={drafts()[cond.id]?.value1 ?? "0"}
-                      onChange={(e) => updateValue(cond.id, "value1", e.value)}
-                      style={{
-                        width: 68,
-                        height: 25,
-                        paddingLeft: 7,
-                        paddingRight: 7,
-                        fontSize: 11,
-                        borderRadius: 5,
-                      }}
-                    />
                     <If when={cond.mode === "transition"}>
-                      <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
-                        {t("scope.triggerTo")}
-                      </Text>
+                      {paramLabel("scope.triggerFrom")}
+                      {opButtons(i, "op1", cond)}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerTo")}
                       {opButtons(i, "op2", cond)}
-                      <Input
-                        testID={`trigger-value2-${i}`}
-                        class="text-foreground border border-border bg-background"
-                        defaultValue={drafts()[cond.id]?.value2 ?? "0"}
-                        onChange={(e) => updateValue(cond.id, "value2", e.value)}
-                        style={{
-                          width: 68,
-                          height: 25,
-                          paddingLeft: 7,
-                          paddingRight: 7,
-                          fontSize: 11,
-                          borderRadius: 5,
-                        }}
-                      />
+                      {draftInput(i, "value2", cond)}
+                    </If>
+                    <If when={cond.mode === "pulsewidth"}>
+                      {paramLabel("scope.triggerThreshold")}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerWidth")}
+                      {opButtons(i, "op1", cond)}
+                      {draftInput(i, "value2", cond)}
+                      {choiceButtons(i, polarityLabels(cond.mode), cond)}
+                    </If>
+                    <If when={cond.mode === "glitch"}>
+                      {paramLabel("scope.triggerThreshold")}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerWidth")}
+                      {draftInput(i, "value2", cond)}
+                      {choiceButtons(i, polarityLabels(cond.mode), cond)}
+                    </If>
+                    <If when={cond.mode === "runt" || cond.mode === "window"}>
+                      {paramLabel("scope.triggerLowLevel")}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerHighLevel")}
+                      {draftInput(i, "value2", cond)}
+                      {choiceButtons(i, polarityLabels(cond.mode), cond)}
+                    </If>
+                    <If when={cond.mode === "dropout"}>
+                      {paramLabel("scope.triggerThreshold")}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerTimeout")}
+                      {draftInput(i, "value2", cond)}
+                    </If>
+                    <If when={cond.mode === "slew"}>
+                      {paramLabel("scope.triggerLowLevel")}
+                      {draftInput(i, "value1", cond)}
+                      {paramLabel("scope.triggerHighLevel")}
+                      {draftInput(i, "value2", cond)}
+                      {paramLabel("scope.triggerSlewLimit")}
+                      {opButtons(i, "op1", cond)}
+                      {draftInput(i, "value3", cond)}
+                      {choiceButtons(i, polarityLabels(cond.mode), cond)}
                     </If>
                   </View>
                 </View>
@@ -499,8 +624,29 @@ export function TriggerPanel(props: TriggerPanelProps) {
     const values = drafts();
     return conditions().some((condition) => {
       const draft = values[condition.id];
-      if (!Number.isFinite(Number.parseFloat(draft?.value1 ?? ""))) return true;
-      if (condition.mode === "transition" && !Number.isFinite(Number.parseFloat(draft?.value2 ?? ""))) return true;
+      const value1 = Number.parseFloat(draft?.value1 ?? "");
+      if (!Number.isFinite(value1)) return true;
+      if (condition.mode === "level") return false;
+      const value2 = Number.parseFloat(draft?.value2 ?? "");
+      if (!Number.isFinite(value2)) return true;
+      if (
+        (condition.mode === "pulsewidth" ||
+          condition.mode === "glitch" ||
+          condition.mode === "dropout") &&
+        !(value2 > 0)
+      ) {
+        return true;
+      }
+      if (
+        (condition.mode === "runt" || condition.mode === "window" || condition.mode === "slew") &&
+        !(value2 > value1)
+      ) {
+        return true;
+      }
+      if (condition.mode === "slew") {
+        const value3 = Number.parseFloat(draft?.value3 ?? "");
+        if (!Number.isFinite(value3) || !(value3 > 0)) return true;
+      }
       return false;
     });
   });
@@ -514,14 +660,22 @@ export function TriggerPanel(props: TriggerPanelProps) {
     for (const condition of conditions()) {
       const draft = values[condition.id];
       const value1 = Number.parseFloat(draft?.value1 ?? "0");
-      const value2 = condition.mode === "transition" ? Number.parseFloat(draft?.value2 ?? "0") : 0;
+      const value2 =
+        condition.mode === "level" ? 0 : Number.parseFloat(draft?.value2 ?? "0");
+      const value3 =
+        condition.mode === "slew" ? Number.parseFloat(draft?.value3 ?? "0") : 0;
+      const op1 = condition.mode === "glitch" ? 1 : condition.op1;
       flat.push(
         condition.channel,
-        condition.mode === "transition" ? 1 : 0,
-        condition.op1,
+        MODE_CODES[condition.mode],
+        op1,
         value1,
         condition.op2,
         value2,
+        value3,
+        0,
+        0,
+        0,
       );
     }
     const logic = triggerLogic();

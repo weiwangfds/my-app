@@ -39,6 +39,12 @@ channel.signal:
 channel.math:
   en: "Math"
   zh-CN: "数学"
+channel.math2:
+  en: "Math 2"
+  zh-CN: "数学 2"
+channel.reference:
+  en: "Reference"
+  zh-CN: "参考"
 app.loading:
   en: "Loading…"
   zh-CN: "正在加载…"
@@ -630,6 +636,66 @@ scope.triggerLevel:
 scope.triggerTransition:
   en: "From → To"
   zh-CN: "跳变"
+scope.triggerPulseWidth:
+  en: "Pulse Width"
+  zh-CN: "脉宽"
+scope.triggerGlitch:
+  en: "Glitch"
+  zh-CN: "毛刺"
+scope.triggerRunt:
+  en: "Runt"
+  zh-CN: "欠幅"
+scope.triggerDropout:
+  en: "Dropout"
+  zh-CN: "丢失"
+scope.triggerWindow:
+  en: "Window"
+  zh-CN: "窗口"
+scope.triggerSlew:
+  en: "Slew Rate"
+  zh-CN: "压摆率"
+scope.triggerHigh:
+  en: "High"
+  zh-CN: "高电平"
+scope.triggerLow:
+  en: "Low"
+  zh-CN: "低电平"
+scope.triggerPositive:
+  en: "Positive"
+  zh-CN: "正向"
+scope.triggerNegative:
+  en: "Negative"
+  zh-CN: "负向"
+scope.triggerInside:
+  en: "Inside"
+  zh-CN: "窗口内"
+scope.triggerOutside:
+  en: "Outside"
+  zh-CN: "窗口外"
+scope.triggerRising:
+  en: "Rising"
+  zh-CN: "上升"
+scope.triggerFalling:
+  en: "Falling"
+  zh-CN: "下降"
+scope.triggerThreshold:
+  en: "Threshold"
+  zh-CN: "阈值"
+scope.triggerWidth:
+  en: "Width (µs)"
+  zh-CN: "宽度 (µs)"
+scope.triggerTimeout:
+  en: "Timeout (µs)"
+  zh-CN: "超时 (µs)"
+scope.triggerLowLevel:
+  en: "Low"
+  zh-CN: "低阈值"
+scope.triggerHighLevel:
+  en: "High"
+  zh-CN: "高阈值"
+scope.triggerSlewLimit:
+  en: "Slew (V/µs)"
+  zh-CN: "压摆 (V/µs)"
 scope.triggerFrom:
   en: "From"
   zh-CN: "从"
@@ -660,6 +726,27 @@ scope.mathDisable:
 scope.mathOperation:
   en: "Operation"
   zh-CN: "运算"
+scope.mathChannel:
+  en: "Channel"
+  zh-CN: "通道"
+scope.reference:
+  en: "Reference Waveform"
+  zh-CN: "参考波形"
+scope.referenceEnable:
+  en: "Show reference"
+  zh-CN: "启用参考"
+scope.referenceDisable:
+  en: "Hide reference"
+  zh-CN: "隐藏参考"
+scope.referenceClear:
+  en: "Clear"
+  zh-CN: "清除"
+scope.referenceSource:
+  en: "Source"
+  zh-CN: "来源"
+scope.referenceChannel:
+  en: "Channel"
+  zh-CN: "通道"
 scope.annotations:
   en: "Annotations"
   zh-CN: "标注"

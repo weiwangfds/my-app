@@ -555,7 +555,14 @@ function App() {
                       />
                     }
                   >
-                    <WaveformViewer path={selectedPath() ?? ""} onBack={backHome} />
+                    <WaveformViewer
+                      path={selectedPath() ?? ""}
+                      onBack={backHome}
+                      files={files().map((file) => ({
+                        name: file.name,
+                        path: waveCachePath(file.path),
+                      }))}
+                    />
                   </If>
                 }
               >

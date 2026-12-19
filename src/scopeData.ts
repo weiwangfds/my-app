@@ -4,51 +4,131 @@ import { WaveFile, WaveFiles } from "waveform-viewer-native";
 
 export const MAX_CHANNELS = 7;
 export const MATH_CHANNEL = MAX_CHANNELS;
-export const TOTAL_CHANNELS = MAX_CHANNELS + 1;
+export const MATH_CHANNELS = 2;
+export const REF_CHANNEL = MAX_CHANNELS + MATH_CHANNELS;
+export const TOTAL_CHANNELS = MAX_CHANNELS + MATH_CHANNELS + 1;
 
 // Tektronix 2/3/4/5/6 Series default channel order: yellow, cyan, red, green, orange, blue, magenta.
 // Dark-surface variants follow bright scope phosphor tones; light variants keep the same hue order darker for contrast on white.
-const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9", "#c4b5fd"];
-const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3", "#6d28d9"];
+const CHANNEL_COLORS_DARK = [
+  "#f6c90e",
+  "#22d3ee",
+  "#ff5a65",
+  "#32d583",
+  "#ff9f43",
+  "#5b9dff",
+  "#e879f9",
+  "#c4b5fd",
+  "#f472b6",
+  "#94a3b8",
+];
+const CHANNEL_COLORS_LIGHT = [
+  "#b98200",
+  "#0891b2",
+  "#dc2626",
+  "#15803d",
+  "#c2410c",
+  "#2563eb",
+  "#c026d3",
+  "#6d28d9",
+  "#be185d",
+  "#64748b",
+];
 const WAVE_CACHE_DIR = ".waveforms";
 
 export interface ChannelDef {
   label: string;
 }
 
-export const CHANNELS: ChannelDef[] = CHANNEL_COLORS_DARK.map((_, i) => ({
-  label: i === MATH_CHANNEL ? "MATH" : `CH${i}`,
+export const CHANNELS: ChannelDef[] = Array.from({ length: TOTAL_CHANNELS }, (_, i) => ({
+  label:
+    i === MATH_CHANNEL
+      ? "MATH"
+      : i === MATH_CHANNEL + 1
+        ? "M2"
+        : i === REF_CHANNEL
+          ? "REF"
+          : `CH${i}`,
 }));
 
 export const mathRevision = signal(0);
 
+export interface MathConfig {
+  enabled: boolean;
+  op: number;
+  a: number;
+  b: number;
+}
+
+export interface ReferenceState {
+  enabled: boolean;
+  path: string;
+  channel: number;
+  name?: string;
+}
+
+export const referenceState = signal<ReferenceState>({
+  enabled: false,
+  path: "",
+  channel: 0,
+});
+
 export function applyMathChannel(enabled: boolean, op: number, a: number, b: number): void {
+  applyMathSlot(0, { enabled, op, a, b });
+}
+
+export function applyMathSlot(slot: number, config: MathConfig): void {
   const wave = activeWave;
   if (!wave) return;
   try {
-    wave.setMath(enabled ? 1 : 0, op, a, b);
+    wave.setMathChannel(slot, config.enabled ? 1 : 0, config.op, config.a, config.b);
     mathRevision.update((value) => value + 1);
   } catch {
     // The wave file may be between loads.
   }
 }
 
-export async function refreshMathRange(): Promise<void> {
+export function applyReference(next: ReferenceState): void {
+  const wave = activeWave;
+  if (!wave) return;
+  try {
+    wave.setReference(next.enabled ? 1 : 0, next.enabled ? next.path : "", next.channel);
+    mathRevision.update((value) => value + 1);
+  } catch {
+    // The wave file may be between loads.
+  }
+}
+
+export async function refreshVirtualRanges(channels: number[]): Promise<void> {
   const wave = activeWave;
   const current = meta();
-  if (!wave || !current || !(current.span > 0)) return;
+  if (!wave || !current || !(current.span > 0) || !channels.length) return;
+  const valid = channels.filter(
+    (channel) => Number.isInteger(channel) && channel >= MAX_CHANNELS && channel < TOTAL_CHANNELS,
+  );
+  if (!valid.length) return;
   try {
-    const flat = await wave.stats([MATH_CHANNEL], 0, current.span);
+    const flat = await wave.stats(valid, 0, current.span);
     if (activeWave !== wave) return;
     const latest = meta();
-    if (!latest || !Number.isFinite(flat[0]) || !Number.isFinite(flat[1])) return;
+    if (!latest) return;
     const ranges = latest.ranges.slice();
-    while (ranges.length <= MATH_CHANNEL) ranges.push({ min: 0, max: 1 });
-    ranges[MATH_CHANNEL] = { min: flat[0], max: flat[1] };
+    while (ranges.length < TOTAL_CHANNELS) ranges.push({ min: 0, max: 1 });
+    valid.forEach((channel, index) => {
+      const min = flat[index * 20];
+      const max = flat[index * 20 + 1];
+      if (Number.isFinite(min) && Number.isFinite(max)) {
+        ranges[channel] = { min, max };
+      }
+    });
     meta.set({ ...latest, ranges });
   } catch {
-    // Keep the previous range if the math configuration is invalid.
+    // Keep the previous ranges if a virtual channel is invalid.
   }
+}
+
+export async function refreshMathRange(): Promise<void> {
+  await refreshVirtualRanges([MATH_CHANNEL]);
 }
 
 export function channelColor(index: number, dark = true): string {
@@ -537,7 +617,20 @@ export function ensureLoaded(path: string): Promise<void> {
         }
       }
       activeWave = wave;
+      const ref = referenceState();
+      if (ref.enabled && ref.path) {
+        try {
+          wave.setReference(1, ref.path, ref.channel);
+          mathRevision.update((value) => value + 1);
+        } catch {
+          // Ignore a stale reference path; the user can pick another one.
+        }
+      }
       meta.set(decodeWaveMeta(waveDisplayPath(path), values));
+      const currentRef = referenceState();
+      if (currentRef.enabled && currentRef.path) {
+        void refreshVirtualRanges([REF_CHANNEL]);
+      }
     } catch (error) {
       if (seq !== loadSeq) return;
       loadError.set(error instanceof Error ? error.message : String(error));

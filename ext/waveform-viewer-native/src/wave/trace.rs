@@ -307,7 +307,7 @@ impl WaveFile {
                 pos = stop;
                 continue;
             }
-            if channel == super::MATH_CHANNEL {
+            if channel >= super::CHANNELS {
                 let times = self.time_values(ci, local_start, local_end)?;
                 let values = self.channel_values(ci, channel, local_start, local_end)?;
                 for offset in 0..count {

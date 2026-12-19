@@ -39,6 +39,26 @@ const onlyChannel = async (app: App, keep: number) => {
 
 let uploadSeq = 0;
 
+const makeMathMultiCsv = (rows: number) => {
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const sine = Math.sin((2 * Math.PI * i) / 100);
+    const cells = [
+      time.toExponential(12),
+      sine.toExponential(7),
+      (0.5 * sine).toExponential(7),
+      (0.25 * sine).toExponential(7),
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+      "0.0000000E+00",
+    ];
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
 const makeSineCsv = (rows: number) => {
   const lines: string[] = [];
   for (let i = 0; i < rows; i++) {
@@ -1299,6 +1319,30 @@ test("offline trigger search scans the full capture, not only the visible view",
   expect(plotLabel(app)).toContain("触发点标记 399.5 µs");
 });
 
+test("offline trigger search supports advanced pulse width mode", async () => {
+  const app = await openUploadedScope("trigger-advanced.csv", makeTriggerCsv(4096));
+  await app.press("id:trigger-toggle");
+  await app.waitFor("id:trigger-panel", { timeout: 20_000 });
+  await app.press("id:trigger-channel-0-1");
+  await app.press("id:trigger-mode-pulsewidth-0");
+  await app.waitFor("id:trigger-value2-0", { timeout: 10_000 });
+  expect(app.accessibility("id:trigger-mode-pulsewidth-0")?.selected).toBe(true);
+  await app.clear("id:trigger-value1-0");
+  await app.type("id:trigger-value1-0", "0.5");
+  await app.clear("id:trigger-value2-0");
+  await app.type("id:trigger-value2-0", "40");
+  await app.waitUntil(
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("149.5 µs"),
+    { timeout: 20_000 },
+  );
+  expect(app.accessibility("id:trigger-op1-0-0")?.selected).toBe(true);
+  await app.clear("id:trigger-value2-0");
+  await app.type("id:trigger-value2-0", "60");
+  await app.waitFor("id:trigger-empty", { timeout: 20_000 });
+  await app.clear("id:trigger-value2-0");
+  await app.waitFor("id:trigger-invalid", { timeout: 10_000 });
+});
+
 test("offline histogram can switch between visible and global range", async () => {
   const app = await openUploadedScope("histogram-global.csv", makeHistogramGlobalCsv(4096));
   await app.press("id:trigger-toggle");
@@ -1398,4 +1442,46 @@ test("offline math channel combines channels and drives measurements", async () 
   await app.press("id:math-enable");
   await app.waitUntil(() => !app.shows("id:channel-label-7"), { timeout: 10_000 });
   expect(app.shows("id:channel-toggle-7")).toBe(false);
+});
+
+test("offline multiple math channels and reference waveform drive measurements", async () => {
+  const app = await openUploadedScope("math-multi.csv", makeMathMultiCsv(4096));
+  await app.press("id:math-toggle");
+  await app.waitFor("id:math-panel", { timeout: 20_000 });
+
+  await app.press("id:math-slot-1");
+  expect(app.accessibility("id:math-slot-1")?.selected).toBe(true);
+  expect(app.texts().some((text) => text.includes("M2 = CH0 + CH1"))).toBe(true);
+  await app.press("id:math-enable");
+  await app.waitFor("id:channel-label-8", { timeout: 20_000 });
+  expect(app.shows("id:channel-toggle-8")).toBe(true);
+
+  await app.press("id:math-ref-file-0");
+  await app.waitFor("id:math-ref-channel-2", { timeout: 10_000 });
+  await app.press("id:math-ref-channel-2");
+  await app.waitFor("id:channel-label-9", { timeout: 20_000 });
+  expect(app.shows("id:channel-toggle-9")).toBe(true);
+  expect(app.texts().some((text) => text.includes("CH2"))).toBe(true);
+
+  await app.press("id:math-slot-0");
+  await app.press("id:math-op-7");
+  expect(app.accessibility("id:math-op-7")?.selected).toBe(true);
+  expect(app.texts().some((text) => text.includes("M = CH0 − REF"))).toBe(true);
+  await app.press("id:math-enable");
+  await app.waitFor("id:channel-label-7", { timeout: 20_000 });
+
+  await app.press("id:stats-toggle");
+  await app.waitFor("id:auto-measure-panel", { timeout: 20_000 });
+  await app.waitUntil(
+    () =>
+      app.texts().some((text) => text.includes("Vmax 1.500")) &&
+      app.texts().some((text) => text.includes("Vmax 0.750")),
+    { timeout: 20_000 },
+  );
+
+  await app.press("id:math-toggle");
+  await app.waitFor("id:math-panel", { timeout: 20_000 });
+  await app.press("id:math-ref-clear");
+  await app.waitUntil(() => !app.shows("id:channel-label-9"), { timeout: 10_000 });
+  expect(app.shows("id:channel-toggle-9")).toBe(false);
 });

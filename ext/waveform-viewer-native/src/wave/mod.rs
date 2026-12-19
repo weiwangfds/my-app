@@ -23,8 +23,10 @@ pub(crate) use format::open_wave;
 pub(crate) use ingest::convert_csv_file;
 
 pub const CHANNELS: usize = 7;
+pub(crate) const MATH_CHANNELS: usize = 2;
 pub(crate) const MATH_CHANNEL: usize = CHANNELS;
-pub(crate) const TOTAL_CHANNELS: usize = CHANNELS + 1;
+pub(crate) const REF_CHANNEL: usize = CHANNELS + MATH_CHANNELS;
+pub(crate) const TOTAL_CHANNELS: usize = CHANNELS + MATH_CHANNELS + 1;
 pub const CHUNK_ROWS: usize = 65_536;
 pub const PYRAMID_BASE: usize = 16;
 pub const MAX_LEVELS: usize = 12;
@@ -45,6 +47,10 @@ fn math_needs_b(op: u8) -> bool {
     op <= 3
 }
 
+fn math_uses_ref(op: u8) -> bool {
+    op == 7
+}
+
 pub(crate) fn compute_math(op: u8, a: f32, b: f32) -> f32 {
     match op {
         0 => a + b,
@@ -61,6 +67,306 @@ pub(crate) fn compute_math(op: u8, a: f32, b: f32) -> f32 {
         5 => a.abs(),
         6 => a * a,
         _ => f32::NAN,
+    }
+}
+
+fn compute_math_with_ref(op: u8, a: f32, b: f32, reference: f32) -> f32 {
+    if op == 7 {
+        if reference.is_finite() {
+            a - reference
+        } else {
+            f32::NAN
+        }
+    } else {
+        compute_math(op, a, b)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ReferenceConfig {
+    pub(crate) path: String,
+    pub(crate) channel: usize,
+}
+
+struct ReferenceOpen {
+    header: Header,
+    chunks: Vec<ChunkInfo>,
+    file: File,
+    time_cache: LruCache<usize, Vec<f64>>,
+    value_cache: ValueChunkCache,
+}
+
+impl ReferenceOpen {
+    fn opened(config: &ReferenceConfig) -> Result<Self, String> {
+        if config.path.is_empty() || config.channel >= CHANNELS {
+            return Err("参考波形来源无效".to_owned());
+        }
+        let opened = open_wave(&config.path)?;
+        Ok(Self {
+            header: opened.header,
+            chunks: opened.chunks,
+            file: opened.file,
+            time_cache: LruCache::new(TIME_CHUNK_CACHE),
+            value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+        })
+    }
+
+    fn ensure_time_chunk(&mut self, ci: usize) -> Result<(), String> {
+        if self.time_cache.find(&ci).is_some() {
+            return Ok(());
+        }
+        let chunk = *self
+            .chunks
+            .get(ci)
+            .ok_or_else(|| "参考波形时间块索引越界".to_owned())?;
+        let mut buf = vec![0u8; chunk.rows as usize * 8];
+        self.file
+            .seek(SeekFrom::Start(chunk.offset))
+            .map_err(|e| e.to_string())?;
+        self.file
+            .read_exact(&mut buf)
+            .map_err(|e| e.to_string())?;
+        let values: Vec<f64> = buf
+            .chunks_exact(8)
+            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        self.time_cache.put(ci, values);
+        Ok(())
+    }
+
+    fn ensure_value_chunk(&mut self, ci: usize) -> Result<(), String> {
+        if self.value_cache.find(&ci).is_some() {
+            return Ok(());
+        }
+        let chunk = *self
+            .chunks
+            .get(ci)
+            .ok_or_else(|| "参考波形数据块索引越界".to_owned())?;
+        let count = chunk.rows as usize * CHANNELS;
+        let mut buf = vec![0u8; count * 4];
+        let offset = chunk.offset + chunk.rows as u64 * 8;
+        self.file
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        self.file
+            .read_exact(&mut buf)
+            .map_err(|e| e.to_string())?;
+        let values: Vec<f32> = buf
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        self.value_cache.put(ci, values);
+        Ok(())
+    }
+
+    fn time_at(&mut self, index: usize) -> Result<f64, String> {
+        let chunk_rows = self.header.chunk_rows as usize;
+        if chunk_rows == 0 || index >= self.header.rows as usize {
+            return Ok(f64::NAN);
+        }
+        let ci = index / chunk_rows;
+        let local = index % chunk_rows;
+        self.ensure_time_chunk(ci)?;
+        let values = self.time_cache.find(&ci).unwrap();
+        Ok(values.get(local).copied().unwrap_or(f64::NAN))
+    }
+
+    fn value_at(&mut self, channel: usize, index: usize) -> Result<f64, String> {
+        let n = self.header.rows as usize;
+        if index >= n || channel >= CHANNELS {
+            return Ok(f64::NAN);
+        }
+        let chunk_rows = self.header.chunk_rows as usize;
+        if chunk_rows == 0 {
+            return Ok(f64::NAN);
+        }
+        let ci = index / chunk_rows;
+        let local = index - ci * chunk_rows;
+        self.ensure_value_chunk(ci)?;
+        let Some(chunk) = self.chunks.get(ci) else {
+            return Ok(f64::NAN);
+        };
+        let rows = chunk.rows as usize;
+        let values = self.value_cache.find(&ci).unwrap();
+        let value = values
+            .get(channel * rows + local)
+            .copied()
+            .unwrap_or(f32::NAN);
+        Ok(if value.is_finite() {
+            f64::from(value)
+        } else {
+            f64::NAN
+        })
+    }
+
+    fn bound_index(&mut self, x: f64, upper: bool) -> Result<usize, String> {
+        let n = self.header.rows as usize;
+        if n == 0 || x.is_nan() {
+            return Ok(0);
+        }
+        let chunk_rows = self.header.chunk_rows as usize;
+        let mut lo = 0usize;
+        let mut hi = self.chunks.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let last = self.chunks[mid].last_time;
+            let before = if upper {
+                last.is_finite() && last <= x
+            } else {
+                last.is_finite() && last < x
+            };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo >= self.chunks.len() {
+            return Ok(n);
+        }
+        let start = lo * chunk_rows;
+        let clean = self.chunks[lo].clean_times;
+        self.ensure_time_chunk(lo)?;
+        let values = self.time_cache.find(&lo).unwrap();
+        let local = if !clean {
+            let mut i = 0usize;
+            while i < values.len() {
+                let v = values[i];
+                if v.is_finite() {
+                    if (upper && v > x) || (!upper && v >= x) {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            i
+        } else if upper {
+            values.partition_point(|&v| v <= x)
+        } else {
+            values.partition_point(|&v| v < x)
+        };
+        Ok((start + local).min(n))
+    }
+
+    fn value_at_time(&mut self, channel: usize, time: f64) -> Result<f64, String> {
+        let n = self.header.rows as usize;
+        if n == 0 || !time.is_finite() {
+            return Ok(f64::NAN);
+        }
+        let upper = self.bound_index(time, true)?;
+        if upper <= 0 {
+            return self.value_at(channel, 0);
+        }
+        if upper >= n {
+            return self.value_at(channel, n - 1);
+        }
+        let t0 = self.time_at(upper - 1)?;
+        let t1 = self.time_at(upper)?;
+        let v0 = self.value_at(channel, upper - 1)?;
+        let v1 = self.value_at(channel, upper)?;
+        if v0.is_finite() && v1.is_finite() && t1 > t0 {
+            Ok(v0 + (v1 - v0) * ((time - t0) / (t1 - t0)))
+        } else if v0.is_finite() {
+            Ok(v0)
+        } else {
+            Ok(v1)
+        }
+    }
+
+    fn same_layout(&self, header: &Header) -> bool {
+        self.header.rows == header.rows
+            && self.header.chunk_rows == header.chunk_rows
+            && (self.header.step - header.step).abs() <= header.step.abs().max(1e-12) * 1e-6
+    }
+
+    fn values_for_times(
+        &mut self,
+        channel: usize,
+        times: &[f64],
+    ) -> Result<Vec<f32>, String> {
+        let mut out = Vec::with_capacity(times.len());
+        let n = self.header.rows as usize;
+        let chunk_rows = self.header.chunk_rows as usize;
+        if n == 0 || chunk_rows == 0 || self.chunks.is_empty() {
+            out.resize(times.len(), f32::NAN);
+            return Ok(out);
+        }
+        let mut chunk_index = {
+            let first = times.iter().copied().find(|value| value.is_finite());
+            if let Some(first) = first {
+                let mut lo = 0usize;
+                let mut hi = self.chunks.len();
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    if self.chunks[mid].last_time.is_finite() && self.chunks[mid].last_time < first {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lo.min(self.chunks.len() - 1)
+            } else {
+                0
+            }
+        };
+        let last_chunk_time = self.chunks.last().map(|chunk| chunk.last_time).unwrap_or(f64::NAN);
+        for &time in times {
+            if !time.is_finite() {
+                out.push(f32::NAN);
+                continue;
+            }
+            while chunk_index + 1 < self.chunks.len()
+                && self.chunks[chunk_index].last_time.is_finite()
+                && self.chunks[chunk_index].last_time < time
+            {
+                chunk_index += 1;
+            }
+            let upper = if last_chunk_time.is_finite() && time > last_chunk_time {
+                n
+            } else {
+                let ci = chunk_index;
+                let clean = self.chunks[ci].clean_times;
+                self.ensure_time_chunk(ci)?;
+                let values = self.time_cache.find(&ci).unwrap();
+                let local = if clean {
+                    values.partition_point(|&value| value.is_finite() && value <= time)
+                } else {
+                    let mut i = 0usize;
+                    while i < values.len() {
+                        let v = values[i];
+                        if v.is_finite() && v > time {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    i
+                };
+                (ci * chunk_rows + local).min(n)
+            };
+            let value = if upper == 0 {
+                self.value_at(channel, 0)?
+            } else if upper >= n {
+                self.value_at(channel, n - 1)?
+            } else {
+                let t0 = self.time_at(upper - 1)?;
+                let t1 = self.time_at(upper)?;
+                let v0 = self.value_at(channel, upper - 1)?;
+                let v1 = self.value_at(channel, upper)?;
+                if v0.is_finite() && v1.is_finite() && t1 > t0 {
+                    v0 + (v1 - v0) * ((time - t0) / (t1 - t0))
+                } else if v0.is_finite() {
+                    v0
+                } else {
+                    v1
+                }
+            };
+            out.push(if value.is_finite() {
+                value as f32
+            } else {
+                f32::NAN
+            });
+        }
+        Ok(out)
     }
 }
 
@@ -180,7 +486,9 @@ pub struct WaveFile {
     file: Option<File>,
     header: Header,
     chunks: Vec<ChunkInfo>,
-    math: Option<MathChannel>,
+    math: [Option<MathChannel>; MATH_CHANNELS],
+    reference: Option<ReferenceConfig>,
+    reference_data: Option<ReferenceOpen>,
     time_cache: LruCache<usize, Vec<f64>>,
     value_cache: ValueChunkCache,
     tile_cache: LruCache<(usize, usize), Vec<u8>>,
@@ -273,28 +581,132 @@ impl WaveFile {
         Ok(values.get(local).copied().unwrap_or(f64::NAN))
     }
 
+    fn valid_math(&self, slot: usize) -> bool {
+        let Some(math) = self.math.get(slot).copied().flatten() else {
+            return false;
+        };
+        math.a < CHANNELS && (!math_needs_b(math.op) || math.b < CHANNELS)
+    }
+
     fn valid_channel(&self, channel: usize) -> bool {
-        channel < CHANNELS || (channel == MATH_CHANNEL && self.math.is_some())
+        if channel < CHANNELS {
+            return true;
+        }
+        if channel >= MATH_CHANNEL && channel < MATH_CHANNEL + MATH_CHANNELS {
+            return self.valid_math(channel - MATH_CHANNEL);
+        }
+        channel == REF_CHANNEL && self.reference.is_some()
+    }
+
+    fn ensure_reference(&mut self) -> Result<(), String> {
+        if self.reference_data.is_some() {
+            return Ok(());
+        }
+        let Some(config) = self.reference.clone() else {
+            return Ok(());
+        };
+        let opened = ReferenceOpen::opened(&config)?;
+        self.reference_data = Some(opened);
+        Ok(())
+    }
+
+    fn reference_value_at_index(&mut self, index: usize) -> Result<f64, String> {
+        if self.reference.is_none() {
+            return Ok(f64::NAN);
+        }
+        let time = self.time_at(index)?;
+        let config = self.reference.clone().unwrap();
+        if self.ensure_reference().is_err() {
+            return Ok(f64::NAN);
+        }
+        let same_layout = self
+            .reference_data
+            .as_ref()
+            .is_some_and(|data| data.same_layout(&self.header));
+        let Some(data) = self.reference_data.as_mut() else {
+            return Ok(f64::NAN);
+        };
+        let value = if same_layout {
+            data.value_at(config.channel, index)
+        } else {
+            data.value_at_time(config.channel, time)
+        };
+        Ok(value.unwrap_or(f64::NAN))
+    }
+
+    fn reference_chunk_values(
+        &mut self,
+        ci: usize,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<f32>, String> {
+        if self.reference.is_none() || end <= start {
+            return Ok(Vec::new());
+        }
+        let times = self.time_values(ci, start, end)?;
+        let config = self.reference.clone().unwrap();
+        if self.ensure_reference().is_err() {
+            return Ok(vec![f32::NAN; times.len()]);
+        }
+        let same_layout = self
+            .reference_data
+            .as_ref()
+            .is_some_and(|data| data.same_layout(&self.header));
+        let Some(data) = self.reference_data.as_mut() else {
+            return Ok(vec![f32::NAN; times.len()]);
+        };
+        if same_layout {
+            return data
+                .ensure_value_chunk(ci)
+                .map_err(|e| e.to_string())
+                .and_then(|_| {
+                    let rows = self
+                        .chunks
+                        .get(ci)
+                        .map(|chunk| chunk.rows as usize)
+                        .unwrap_or(0);
+                    let values = data.value_cache.find(&ci).unwrap();
+                    let offset = config.channel * rows;
+                    Ok(values
+                        .get(offset + start..offset + end)
+                        .map(|slice| slice.to_vec())
+                        .unwrap_or_else(|| vec![f32::NAN; end - start]))
+                });
+        }
+        data.values_for_times(config.channel, &times)
     }
 
     fn value_at(&mut self, channel: usize, index: usize) -> Result<f64, String> {
         if index >= self.header.rows as usize {
             return Ok(f64::NAN);
         }
-        if channel == MATH_CHANNEL {
-            let Some(math) = self.math else {
+        if channel >= MATH_CHANNEL && channel < MATH_CHANNEL + MATH_CHANNELS {
+            let slot = channel - MATH_CHANNEL;
+            let Some(math) = self.math.get(slot).copied().flatten() else {
                 return Ok(f64::NAN);
             };
             if math.a >= CHANNELS || (math_needs_b(math.op) && math.b >= CHANNELS) {
                 return Ok(f64::NAN);
             }
             let va = self.value_at(math.a, index)?;
+            if math_uses_ref(math.op) {
+                let reference = self.reference_value_at_index(index)?;
+                return Ok(f64::from(compute_math_with_ref(
+                    math.op,
+                    va as f32,
+                    0.0,
+                    reference as f32,
+                )));
+            }
             let vb = if math_needs_b(math.op) {
                 self.value_at(math.b, index)?
             } else {
                 0.0
             };
             return Ok(f64::from(compute_math(math.op, va as f32, vb as f32)));
+        }
+        if channel == REF_CHANNEL {
+            return self.reference_value_at_index(index);
         }
         if channel >= CHANNELS {
             return Ok(f64::NAN);
@@ -500,14 +912,30 @@ impl WaveFile {
         if end <= start {
             return Ok(Vec::new());
         }
-        if channel == MATH_CHANNEL {
-            let Some(math) = self.math else {
+        if channel >= MATH_CHANNEL && channel < MATH_CHANNEL + MATH_CHANNELS {
+            let slot = channel - MATH_CHANNEL;
+            let Some(math) = self.math.get(slot).copied().flatten() else {
                 return Ok(Vec::new());
             };
             if math.a >= CHANNELS || (math_needs_b(math.op) && math.b >= CHANNELS) {
                 return Ok(Vec::new());
             }
             let av = self.channel_values(ci, math.a, start, end)?;
+            if math_uses_ref(math.op) {
+                let rv = self.reference_chunk_values(ci, start, end)?;
+                return Ok(av
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &a)| {
+                        compute_math_with_ref(
+                            math.op,
+                            a,
+                            0.0,
+                            rv.get(i).copied().unwrap_or(f32::NAN),
+                        )
+                    })
+                    .collect());
+            }
             let bv = if math_needs_b(math.op) {
                 self.channel_values(ci, math.b, start, end)?
             } else {
@@ -518,6 +946,9 @@ impl WaveFile {
                 .enumerate()
                 .map(|(i, &a)| compute_math(math.op, a, bv.get(i).copied().unwrap_or(0.0)))
                 .collect());
+        }
+        if channel == REF_CHANNEL {
+            return self.reference_chunk_values(ci, start, end);
         }
         if channel >= CHANNELS {
             return Ok(Vec::new());
@@ -694,7 +1125,9 @@ impl WaveFile {
             file: None,
             header: Header::default(),
             chunks: Vec::new(),
-            math: None,
+            math: [None; MATH_CHANNELS],
+            reference: None,
+            reference_data: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -712,7 +1145,9 @@ impl WaveFile {
             wave.file = Some(opened.file);
             wave.header = opened.header;
             wave.chunks = opened.chunks;
-            wave.math = None;
+            wave.math = [None; MATH_CHANNELS];
+            wave.reference = None;
+            wave.reference_data = None;
             wave.time_cache = LruCache::new(TIME_CHUNK_CACHE);
             wave.value_cache = ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES);
             wave.tile_cache = LruCache::new(BUCKET_TILE_CACHE);
@@ -778,11 +1213,15 @@ impl WaveFile {
 
     /// Values of every channel at the sample nearest `time` (microseconds).
     pub fn values_at(&mut self, time: f64) -> Vec<f64> {
-        let count = if self.math.is_some() {
-            TOTAL_CHANNELS
-        } else {
-            CHANNELS
-        };
+        let mut count = CHANNELS;
+        for (slot, math) in self.math.iter().enumerate() {
+            if math.is_some() {
+                count = count.max(MATH_CHANNEL + slot + 1);
+            }
+        }
+        if self.reference.is_some() {
+            count = TOTAL_CHANNELS;
+        }
         let n = self.header.rows as usize;
         let Some(index) = self.nearest_index(time) else {
             return vec![f64::NAN; count];
@@ -815,8 +1254,8 @@ impl WaveFile {
                     }
                 })
                 .collect();
-            if self.math.is_some() {
-                out.push(self.value_at(MATH_CHANNEL, index).unwrap_or(f64::NAN));
+            for channel in CHANNELS..count {
+                out.push(self.value_at(channel, index).unwrap_or(f64::NAN));
             }
             return out;
         }
@@ -838,12 +1277,12 @@ impl WaveFile {
     ) -> Result<Vec<f64>, String> {
         let info = this.with(|wave| {
             if wave.ready() {
-                Some((wave.path.clone(), wave.math))
+                Some((wave.path.clone(), wave.math, wave.reference.clone()))
             } else {
                 None
             }
         });
-        let Some((path, math)) = info else {
+        let Some((path, math, reference)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -854,6 +1293,8 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 math,
+                reference,
+                reference_data: None,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -879,12 +1320,12 @@ impl WaveFile {
     ) -> Result<Vec<f64>, String> {
         let info = this.with(|wave| {
             if wave.ready() {
-                Some((wave.path.clone(), wave.math))
+                Some((wave.path.clone(), wave.math, wave.reference.clone()))
             } else {
                 None
             }
         });
-        let Some((path, math)) = info else {
+        let Some((path, math, reference)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -895,6 +1336,8 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 math,
+                reference,
+                reference_data: None,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -932,12 +1375,12 @@ impl WaveFile {
     ) -> Result<Vec<f64>, String> {
         let info = this.with(|wave| {
             if wave.ready() {
-                Some((wave.path.clone(), wave.math))
+                Some((wave.path.clone(), wave.math, wave.reference.clone()))
             } else {
                 None
             }
         });
-        let Some((path, math)) = info else {
+        let Some((path, math, reference)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -948,6 +1391,8 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 math,
+                reference,
+                reference_data: None,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -976,12 +1421,12 @@ impl WaveFile {
     ) -> Result<Vec<f64>, String> {
         let info = this.with(|wave| {
             if wave.ready() {
-                Some((wave.path.clone(), wave.math))
+                Some((wave.path.clone(), wave.math, wave.reference.clone()))
             } else {
                 None
             }
         });
-        let Some((path, math)) = info else {
+        let Some((path, math, reference)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -992,6 +1437,8 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 math,
+                reference,
+                reference_data: None,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -1014,17 +1461,31 @@ impl WaveFile {
         .map_err(|error| error.to_string())?
     }
 
-    /// Configures the virtual math channel M (channel index 7).
+    /// Configures the first virtual math channel M (channel index 7).
     ///
     /// `enabled` is 0 to disable or nonzero to enable. `op`: 0 add, 1 subtract,
-    /// 2 multiply, 3 divide, 4 invert (-A), 5 abs (|A|), 6 square (A²).
-    /// `a` and `b` are analog channel indices 0..6.
+    /// 2 multiply, 3 divide, 4 invert (-A), 5 abs (|A|), 6 square (A²),
+    /// 7 A − reference. `a` and `b` are analog channel indices 0..6.
     pub fn set_math(&mut self, enabled: f64, op: f64, a: f64, b: f64) {
-        if !self.ready() {
+        self.set_math_channel(0.0, enabled, op, a, b);
+    }
+
+    /// Configures virtual math channel `slot` (0 = M at channel 7, 1 = M2 at channel 8).
+    ///
+    /// `enabled` is 0 to disable or nonzero to enable. `op`: 0 add, 1 subtract,
+    /// 2 multiply, 3 divide, 4 invert (-A), 5 abs (|A|), 6 square (A²),
+    /// 7 A − reference. `a` and `b` are analog channel indices 0..6.
+    pub fn set_math_channel(&mut self, slot: f64, enabled: f64, op: f64, a: f64, b: f64) {
+        if !self.ready() || !slot.is_finite() {
             return;
         }
+        let slot_index = slot.round() as isize;
+        if slot_index < 0 || slot_index as usize >= MATH_CHANNELS {
+            return;
+        }
+        let slot_index = slot_index as usize;
         if !enabled.is_finite() || enabled == 0.0 {
-            self.math = None;
+            self.math[slot_index] = None;
             return;
         }
         if !a.is_finite()
@@ -1034,19 +1495,54 @@ impl WaveFile {
             || b < 0.0
             || b >= CHANNELS as f64
         {
-            self.math = None;
+            self.math[slot_index] = None;
             return;
         }
         let op = if op.is_finite() {
-            op.round().clamp(0.0, 6.0) as u8
+            op.round().clamp(0.0, 7.0) as u8
         } else {
             0
         };
-        self.math = Some(MathChannel {
+        self.math[slot_index] = Some(MathChannel {
             op,
             a: a as usize,
             b: b as usize,
         });
+    }
+
+    /// Configures the reference waveform overlay at channel index 9.
+    ///
+    /// `enabled` is 0 to disable or nonzero to enable. `path` is a `.wfm`
+    /// cache path and `channel` is a physical channel 0..6 from that file.
+    pub fn set_reference(&mut self, enabled: f64, path: String, channel: f64) {
+        if !self.ready() {
+            return;
+        }
+        if !enabled.is_finite()
+            || enabled == 0.0
+            || path.is_empty()
+            || !channel.is_finite()
+            || channel < 0.0
+            || channel >= CHANNELS as f64
+        {
+            self.reference = None;
+            self.reference_data = None;
+            return;
+        }
+        let config = ReferenceConfig {
+            path,
+            channel: channel.round() as usize,
+        };
+        match ReferenceOpen::opened(&config) {
+            Ok(opened) => {
+                self.reference = Some(config);
+                self.reference_data = Some(opened);
+            }
+            Err(_) => {
+                self.reference = None;
+                self.reference_data = None;
+            }
+        }
     }
 
     /// Raw value at sample index `i` for channel `s`.
@@ -1070,8 +1566,8 @@ impl WaveFile {
             return vec![f64::INFINITY, f64::NEG_INFINITY];
         }
         let s = channel as usize;
-        if s == MATH_CHANNEL {
-            if self.math.is_none() {
+        if s >= CHANNELS {
+            if !self.valid_channel(s) {
                 return vec![f64::INFINITY, f64::NEG_INFINITY];
             }
             return match self.scan_extent_sampled(s, i0 as usize, i1 as usize) {
@@ -1161,7 +1657,7 @@ impl WaveFile {
             return Ok(String::new());
         }
         let samples = i1 - i0;
-        if s == MATH_CHANNEL {
+        if s >= CHANNELS {
             if samples <= cols.saturating_mul(2) {
                 self.raw_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1)
             } else {
@@ -1207,9 +1703,9 @@ impl WaveFile {
         if !(x1 > x0) || !(width > 0.0) {
             return Ok(());
         }
-        let Some((path, math)) = this.with(|wave| {
+        let Some((path, math, reference)) = this.with(|wave| {
             if wave.ready() && wave.header.rows > 0 {
-                Some((wave.path.clone(), wave.math))
+                Some((wave.path.clone(), wave.math, wave.reference.clone()))
             } else {
                 None
             }
@@ -1224,6 +1720,8 @@ impl WaveFile {
                 header: opened.header,
                 chunks: opened.chunks,
                 math,
+                reference,
+                reference_data: None,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),

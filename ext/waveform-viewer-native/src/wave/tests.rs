@@ -53,7 +53,9 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
-            math: None,
+            math: [None; MATH_CHANNELS],
+            reference: None,
+            reference_data: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -124,7 +126,9 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
-            math: None,
+            math: [None; MATH_CHANNELS],
+            reference: None,
+            reference_data: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -182,7 +186,9 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
-            math: None,
+            math: [None; MATH_CHANNELS],
+            reference: None,
+            reference_data: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -504,6 +510,156 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
     }
 
     #[test]
+    fn advanced_trigger_search_conditions() {
+        let csv = temp_file("search-advanced.csv");
+        let wfm = temp_file("search-advanced.wfm");
+        write_function_csv(&csv, 2000, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = if i % 100 < 50 { 1.0 } else { 0.0 };
+            let phase = i % 100;
+            values[1] = if (25..75).contains(&phase) { 1.0 } else { 0.0 };
+            values[2] = if (10..=11).contains(&i) { 1.0 } else { 0.0 };
+            values[3] = if (20..=29).contains(&i) {
+                0.5
+            } else if (120..=129).contains(&i) {
+                1.0
+            } else {
+                0.0
+            };
+            values[4] = if (100..=199).contains(&i) { 1.0 } else { 0.0 };
+            values[5] = (i % 100) as f64 / 100.0;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+
+        // Pulse width: CH0 high pulses are 50 µs wide.
+        let high_pulses = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 2.0, 0.0, 0.5, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(high_pulses.len() - 1, 19, "high pulse count");
+        assert!((high_pulses[1] - 149.5).abs() < 1e-3, "first high pulse {}", high_pulses[1]);
+        let low_pulses = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 2.0, 0.0, 0.5, 1.0, 40.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(low_pulses.len() - 1, 19, "low pulse count");
+        assert!((low_pulses[1] - 99.5).abs() < 1e-3, "first low pulse {}", low_pulses[1]);
+        let short_only = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 2.0, 1.0, 0.5, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(short_only.len(), 1, "no 50 µs pulse is < 40 µs");
+
+        // Glitch: CH2 has a narrow 2 µs high pulse.
+        let glitch = super::search::trigger_search(
+            &mut wave,
+            &[2.0, 3.0, 0.0, 0.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(glitch.len() - 1, 1, "glitch count");
+        assert!((glitch[1] - 11.5).abs() < 1e-3, "glitch time {}", glitch[1]);
+
+        // Runt: CH3 has one pulse below the high threshold, one reaching it.
+        let runt = super::search::trigger_search(
+            &mut wave,
+            &[3.0, 4.0, 0.0, 0.2, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(runt.len() - 1, 1, "runt count");
+        assert!((runt[1] - 29.6).abs() < 1e-2, "runt time {}", runt[1]);
+
+        // Dropout: CH4 has a 100 µs pulse and then stays flat; timeout 50 µs.
+        let dropout = super::search::trigger_search(
+            &mut wave,
+            &[4.0, 5.0, 0.0, 0.5, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(dropout.len() - 1, 3, "dropout count {:?}", dropout);
+        assert!((dropout[1] - 50.0).abs() < 1e-3, "first dropout {}", dropout[1]);
+        assert!((dropout[2] - 149.5).abs() < 1e-3, "second dropout {}", dropout[2]);
+        assert!((dropout[3] - 249.5).abs() < 1e-3, "tail dropout {}", dropout[3]);
+
+        // Window inside [0.2, 0.4] on the sawtooth CH5: one entry per cycle.
+        let window = super::search::trigger_search(
+            &mut wave,
+            &[5.0, 6.0, 0.0, 0.2, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(window.len() - 1, 20, "window count");
+        assert!((window[1] - 20.0).abs() < 1e-2, "first window {}", window[1]);
+        assert!((window[2] - 120.0).abs() < 1e-2, "second window {}", window[2]);
+
+        // Slew rate: CH0 crosses 0.2→0.8 in 0.6 µs, i.e. ~1 V/µs rising.
+        let slew = super::search::trigger_search(
+            &mut wave,
+            &[0.0, 7.0, 0.0, 0.2, 0.0, 0.8, 0.5, 0.0, 0.0, 0.0],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(slew.len() - 1, 19, "slew count");
+        assert!((slew[1] - 99.8).abs() < 1e-2, "first slew {}", slew[1]);
+
+        // AND: pulse width on CH0 plus a simple level condition on CH1.
+        let combined = super::search::trigger_search(
+            &mut wave,
+            &[
+                0.0, 2.0, 0.0, 0.5, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0,
+            ],
+            0,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(combined.len() - 1, 19, "AND advanced count");
+
+        // OR: pulse width combined with a level condition on CH1 adds entries.
+        let union = super::search::trigger_search(
+            &mut wave,
+            &[
+                0.0, 2.0, 0.0, 0.5, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0,
+            ],
+            1,
+            0,
+            2000,
+        )
+        .unwrap();
+        assert!(union.len() - 1 > 19, "OR advanced count {}", union.len() - 1);
+
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
     fn frequency_ignores_idle_bursts() {
         let csv = temp_file("measure-idle.csv");
         let wfm = temp_file("measure-idle.wfm");
@@ -578,4 +734,85 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
         assert_eq!(wave.values_at(10.0).len(), 7);
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
+    fn virtual_math_channels_and_reference_waveform() {
+        let csv = temp_file("math-multi.csv");
+        let wfm = temp_file("math-multi.wfm");
+        let ref_csv = temp_file("math-ref.csv");
+        let ref_wfm = temp_file("math-ref.wfm");
+        write_function_csv(&csv, 200, 1e-6, |_| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = 2.0;
+            values[1] = 0.5;
+            values
+        });
+        write_function_csv(&ref_csv, 200, 1e-6, |_| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = 1.0;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        convert_csv_file(
+            ref_csv.to_string_lossy().as_ref(),
+            ref_wfm.to_string_lossy().as_ref(),
+        )
+        .unwrap();
+        let mut wave = open_test_wave(&wfm);
+
+        // Second math channel M2 (index 8) = CH0 + CH1 = 2.5.
+        wave.set_math_channel(1.0, 1.0, 0.0, 0.0, 1.0);
+        assert!((wave.y(8.0, 5.0) - 2.5).abs() < 1e-6);
+        let values = wave.values_at(10.0);
+        assert_eq!(values.len(), 9);
+        assert!(values[7].is_nan());
+        assert!((values[8] - 2.5).abs() < 1e-6);
+
+        // Reference waveform at channel 9 and M1 = CH0 - REF = 1.0.
+        wave.set_reference(1.0, ref_wfm.to_string_lossy().into_owned(), 0.0);
+        assert!(wave.y(9.0, 0.0).is_finite());
+        assert!((wave.y(9.0, 0.0) - 1.0).abs() < 1e-6);
+        wave.set_math(1.0, 7.0, 0.0, 0.0);
+        assert!((wave.y(7.0, 0.0) - 1.0).abs() < 1e-6);
+        let values = wave.values_at(10.0);
+        assert_eq!(values.len(), 10);
+        assert!((values[7] - 1.0).abs() < 1e-6);
+        assert!((values[8] - 2.5).abs() < 1e-6);
+        assert!((values[9] - 1.0).abs() < 1e-6);
+        let stats = wave.stats_sync(&[8.0, 9.0], 0.0, 1e9).unwrap();
+        assert!((stats[0] - 2.5).abs() < 1e-5);
+        assert!((stats[20] - 1.0).abs() < 1e-5);
+        let ref_trace = wave
+            .trace(9.0, vec![0.0, wave.header.span, 0.0, 2.0, 0.0, 0.0, 12.0, 100.0, 1.0])
+            .unwrap();
+        assert!(ref_trace.starts_with('M') && ref_trace.len() > 4, "ref trace {ref_trace}");
+
+        // Reference with a different sample grid aligns by time.
+        let ref2_csv = temp_file("math-ref2.csv");
+        let ref2_wfm = temp_file("math-ref2.wfm");
+        write_function_csv(&ref2_csv, 400, 5e-7, |_| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = 3.0;
+            values
+        });
+        convert_csv_file(
+            ref2_csv.to_string_lossy().as_ref(),
+            ref2_wfm.to_string_lossy().as_ref(),
+        )
+        .unwrap();
+        wave.set_reference(1.0, ref2_wfm.to_string_lossy().into_owned(), 0.0);
+        assert!((wave.y(9.0, 10.0) - 3.0).abs() < 1e-6);
+
+        wave.set_reference(0.0, String::new(), 0.0);
+        assert!(wave.y(9.0, 0.0).is_nan());
+        wave.set_math_channel(1.0, 0.0, 0.0, 0.0, 1.0);
+        wave.set_math(0.0, 0.0, 0.0, 1.0);
+        assert_eq!(wave.values_at(10.0).len(), 7);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+        let _ = fs::remove_file(ref_csv);
+        let _ = fs::remove_file(ref_wfm);
+        let _ = fs::remove_file(ref2_csv);
+        let _ = fs::remove_file(ref2_wfm);
     }

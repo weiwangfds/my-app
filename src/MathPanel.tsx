@@ -2,7 +2,14 @@ import { computed, effect, Text, token, View, type Accessor } from "nsh";
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
-import { CHANNELS, MAX_CHANNELS, channelColor } from "./scopeData";
+import {
+  CHANNELS,
+  MAX_CHANNELS,
+  REF_CHANNEL,
+  channelColor,
+  type MathConfig,
+  type ReferenceState,
+} from "./scopeData";
 import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 const WINDOW_ID = "math-popout";
@@ -14,32 +21,56 @@ const OPS = [
   { id: 4, label: "−A" },
   { id: 5, label: "|A|" },
   { id: 6, label: "A²" },
+  { id: 7, label: "A−REF" },
 ] as const;
+const SLOTS = [0, 1] as const;
+
+export interface ReferenceFile {
+  name: string;
+  path: string;
+}
 
 export interface MathPanelProps {
   open: Accessor<boolean>;
   mode?: "overlay" | "window";
-  enabled: Accessor<boolean>;
-  op: Accessor<number>;
-  a: Accessor<number>;
-  b: Accessor<number>;
+  slots: Accessor<MathConfig[]>;
+  activeSlot: Accessor<number>;
+  reference: Accessor<ReferenceState>;
+  referenceFiles: Accessor<ReferenceFile[]>;
   container: Accessor<FloatingPanelBounds>;
   theme: Accessor<ChartTheme>;
   onOpenChange?: (open: boolean) => void;
-  onEnabledChange: (enabled: boolean) => void;
-  onOpChange: (op: number) => void;
-  onAChange: (channel: number) => void;
-  onBChange: (channel: number) => void;
+  onActiveSlotChange: (slot: number) => void;
+  onSlotChange: (slot: number, patch: Partial<MathConfig>) => void;
+  onReferenceChange: (next: ReferenceState) => void;
 }
 
 export function MathPanel(props: MathPanelProps) {
+  const active = computed<MathConfig>(
+    () => props.slots()[props.activeSlot()] ?? { enabled: false, op: 0, a: 0, b: 1 },
+  );
+  const slotPrefix = computed(() => (props.activeSlot() === 1 ? "M2" : "M"));
   const expression = computed(() => {
-    const op = props.op();
-    const a = CHANNELS[props.a()]?.label ?? "?";
-    const b = CHANNELS[props.b()]?.label ?? "?";
+    const op = active().op;
+    const a = CHANNELS[active().a]?.label ?? "?";
+    const b = CHANNELS[active().b]?.label ?? "?";
     const right =
-      op === 0 ? `${a} + ${b}` : op === 1 ? `${a} − ${b}` : op === 2 ? `${a} × ${b}` : op === 3 ? `${a} ÷ ${b}` : op === 4 ? `−${a}` : op === 5 ? `|${a}|` : `${a}²`;
-    return `M = ${right}`;
+      op === 0
+        ? `${a} + ${b}`
+        : op === 1
+          ? `${a} − ${b}`
+          : op === 2
+            ? `${a} × ${b}`
+            : op === 3
+              ? `${a} ÷ ${b}`
+              : op === 4
+                ? `−${a}`
+                : op === 5
+                  ? `|${a}|`
+                  : op === 6
+                    ? `${a}²`
+                    : `${a} − REF`;
+    return `${slotPrefix()} = ${right}`;
   });
 
   effect(() => () => {
@@ -53,23 +84,22 @@ export function MathPanel(props: MathPanelProps) {
           <MathPanel
             open={props.open}
             mode="window"
-            enabled={props.enabled}
-            op={props.op}
-            a={props.a}
-            b={props.b}
+            slots={props.slots}
+            activeSlot={props.activeSlot}
+            reference={props.reference}
+            referenceFiles={props.referenceFiles}
             container={props.container}
             theme={props.theme}
-            onEnabledChange={props.onEnabledChange}
-            onOpChange={props.onOpChange}
-            onAChange={props.onAChange}
-            onBChange={props.onBChange}
+            onActiveSlotChange={props.onActiveSlotChange}
+            onSlotChange={props.onSlotChange}
+            onReferenceChange={props.onReferenceChange}
           />
         ),
         {
           id: WINDOW_ID,
           title: t("scope.math"),
-          defaultSize: { width: 380, height: 300 },
-          minSize: { width: 280, height: 230 },
+          defaultSize: { width: 440, height: 420 },
+          minSize: { width: 340, height: 340 },
           restoreBounds: true,
         },
       );
@@ -87,14 +117,16 @@ export function MathPanel(props: MathPanelProps) {
       <Each of={Array.from({ length: MAX_CHANNELS }, (_, index) => index)}>
         {(index) => {
           const idx = index();
-          const active = () => (which === "a" ? props.a() : props.b()) === idx;
+          const selected = () => (which === "a" ? active().a : active().b) === idx;
           return (
             <View
               role="button"
               testID={`math-${which}-${idx}`}
               accessibilityLabel={`${which.toUpperCase()} ${CHANNELS[idx].label}`}
-              accessibilityState={{ selected: active() }}
-              onPress={() => (which === "a" ? props.onAChange(idx) : props.onBChange(idx))}
+              accessibilityState={{ selected: selected() }}
+              onPress={() =>
+                props.onSlotChange(props.activeSlot(), which === "a" ? { a: idx } : { b: idx })
+              }
               style={{
                 paddingLeft: 7,
                 paddingRight: 7,
@@ -103,15 +135,72 @@ export function MathPanel(props: MathPanelProps) {
                 borderRadius: 5,
                 cursor: "pointer",
                 borderWidth: 1,
-                borderColor: active() ? channelColor(idx, isDark(props.theme())) : "rgba(127,127,127,0.18)",
-                backgroundColor: active() ? channelColor(idx, isDark(props.theme())) : "rgba(127,127,127,0.06)",
+                borderColor: selected() ? channelColor(idx, isDark(props.theme())) : "rgba(127,127,127,0.18)",
+                backgroundColor: selected() ? channelColor(idx, isDark(props.theme())) : "rgba(127,127,127,0.06)",
               }}
             >
               <Text
                 style={{
                   fontSize: 10,
                   fontWeight: "700",
-                  color: active() ? "#ffffff" : token("foreground"),
+                  color: selected() ? "#ffffff" : token("foreground"),
+                }}
+              >
+                {CHANNELS[idx].label}
+              </Text>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+
+  const refFiles = computed<ReferenceFile[]>(() => props.referenceFiles());
+  const refState = computed(() => props.reference());
+  const refChannelRow = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+      <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+        {t("scope.referenceChannel")}
+      </Text>
+      <Each of={Array.from({ length: MAX_CHANNELS }, (_, index) => index)}>
+        {(index) => {
+          const idx = index();
+          const selected = () => refState().channel === idx && refState().enabled;
+          return (
+            <View
+              role="button"
+              testID={`math-ref-channel-${idx}`}
+              accessibilityLabel={`REF ${CHANNELS[idx].label}`}
+              accessibilityState={{ selected: selected() }}
+              onPress={() => {
+                const current = refState();
+                const fallback = refFiles()[0];
+                const path = current.path || fallback?.path || "";
+                if (!path) return;
+                const name = current.path
+                  ? current.name
+                  : fallback?.name;
+                props.onReferenceChange({ enabled: true, path, channel: idx, name });
+              }}
+              style={{
+                paddingLeft: 6,
+                paddingRight: 6,
+                paddingTop: 2,
+                paddingBottom: 2,
+                borderRadius: 5,
+                cursor: "pointer",
+                borderWidth: 1,
+                borderColor: selected() ? channelColor(REF_CHANNEL, isDark(props.theme())) : "rgba(127,127,127,0.18)",
+                backgroundColor: selected()
+                  ? channelColor(REF_CHANNEL, isDark(props.theme()))
+                  : "rgba(127,127,127,0.06)",
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontWeight: "700",
+                  color: selected() ? "#ffffff" : token("foreground"),
                 }}
               >
                 {CHANNELS[idx].label}
@@ -130,10 +219,10 @@ export function MathPanel(props: MathPanelProps) {
       title={t("scope.math")}
       testID={props.mode === "window" ? "math-window" : "math-panel"}
       container={props.container}
-      defaultWidth={360}
-      defaultHeight={290}
-      minWidth={280}
-      minHeight={230}
+      defaultWidth={440}
+      defaultHeight={410}
+      minWidth={340}
+      minHeight={320}
       headerExtra={() => (
         <Text testID="math-summary" class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
           {expression()}
@@ -142,14 +231,56 @@ export function MathPanel(props: MathPanelProps) {
       onPopout={props.mode === "window" ? undefined : openInWindow}
       content={() => (
         <View style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+            <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+              {t("scope.mathChannel")}
+            </Text>
+            <Each of={SLOTS}>
+              {(item) => {
+                const slot = item();
+                const selected = () => props.activeSlot() === slot;
+                const cfg = () => props.slots()[slot];
+                const label = slot === 0 ? "M" : "M2";
+                return (
+                  <View
+                    role="button"
+                    testID={`math-slot-${slot}`}
+                    accessibilityLabel={label}
+                    accessibilityState={{ selected: selected() }}
+                    onPress={() => props.onActiveSlotChange(slot)}
+                    style={{
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      borderWidth: 1,
+                      borderColor: selected()
+                        ? channelColor(7 + slot, isDark(props.theme()))
+                        : "rgba(127,127,127,0.18)",
+                      backgroundColor: selected()
+                        ? "rgba(59,130,246,0.16)"
+                        : "rgba(127,127,127,0.06)",
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: token("foreground") }}>
+                      {`${label}${cfg()?.enabled ? " ●" : ""}`}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
             <View
               role="button"
               testID="math-enable"
-              accessibilityLabel={props.enabled() ? t("scope.mathDisable") : t("scope.mathEnable")}
-              accessibilityState={{ selected: props.enabled() }}
-              onPress={() => props.onEnabledChange(!props.enabled())}
+              accessibilityLabel={active().enabled ? t("scope.mathDisable") : t("scope.mathEnable")}
+              accessibilityState={{ selected: active().enabled }}
+              onPress={() =>
+                props.onSlotChange(props.activeSlot(), { enabled: !active().enabled })
+              }
               style={{
+                marginLeft: "auto",
                 paddingLeft: 10,
                 paddingRight: 10,
                 paddingTop: 5,
@@ -157,8 +288,8 @@ export function MathPanel(props: MathPanelProps) {
                 borderRadius: 6,
                 cursor: "pointer",
                 borderWidth: 1,
-                borderColor: props.enabled() ? "#3b82f6" : "rgba(127,127,127,0.2)",
-                backgroundColor: props.enabled() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+                borderColor: active().enabled ? "#3b82f6" : "rgba(127,127,127,0.2)",
+                backgroundColor: active().enabled ? "#3b82f6" : "rgba(127,127,127,0.08)",
               }}
               hoverStyle={{ opacity: 0.88 }}
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
@@ -167,12 +298,15 @@ export function MathPanel(props: MathPanelProps) {
                 style={{
                   fontSize: 11,
                   fontWeight: "700",
-                  color: props.enabled() ? "#ffffff" : token("foreground"),
+                  color: active().enabled ? "#ffffff" : token("foreground"),
                 }}
               >
-                {props.enabled() ? t("scope.mathDisable") : t("scope.mathEnable")}
+                {active().enabled ? t("scope.mathDisable") : t("scope.mathEnable")}
               </Text>
             </View>
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
             <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
               {expression()}
             </Text>
@@ -185,14 +319,14 @@ export function MathPanel(props: MathPanelProps) {
             <Each of={OPS}>
               {(item) => {
                 const option = item();
-                const active = () => props.op() === option.id;
+                const selected = () => active().op === option.id;
                 return (
                   <View
                     role="button"
                     testID={`math-op-${option.id}`}
                     accessibilityLabel={`${t("scope.mathOperation")} ${option.label}`}
-                    accessibilityState={{ selected: active() }}
-                    onPress={() => props.onOpChange(option.id)}
+                    accessibilityState={{ selected: selected() }}
+                    onPress={() => props.onSlotChange(props.activeSlot(), { op: option.id })}
                     style={{
                       paddingLeft: 7,
                       paddingRight: 7,
@@ -201,15 +335,15 @@ export function MathPanel(props: MathPanelProps) {
                       borderRadius: 5,
                       cursor: "pointer",
                       borderWidth: 1,
-                      borderColor: active() ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                      backgroundColor: active() ? "#3b82f6" : "rgba(127,127,127,0.06)",
+                      borderColor: selected() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                      backgroundColor: selected() ? "#3b82f6" : "rgba(127,127,127,0.06)",
                     }}
                   >
                     <Text
                       style={{
                         fontSize: 10,
-                        fontWeight: active() ? "700" : "500",
-                        color: active() ? "#ffffff" : token("muted-foreground"),
+                        fontWeight: selected() ? "700" : "500",
+                        color: selected() ? "#ffffff" : token("muted-foreground"),
                       }}
                     >
                       {option.label}
@@ -221,7 +355,132 @@ export function MathPanel(props: MathPanelProps) {
           </View>
 
           {channelRow("a")}
-          <If when={props.op() <= 3}>{channelRow("b")}</If>
+          <If when={active().op <= 3}>{channelRow("b")}</If>
+
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: "rgba(127,127,127,0.14)",
+              paddingTop: 8,
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("muted-foreground") }}>
+                {t("scope.reference")}
+              </Text>
+              <View
+                role="button"
+                testID="math-ref-enable"
+                accessibilityLabel={refState().enabled ? t("scope.referenceDisable") : t("scope.referenceEnable")}
+                accessibilityState={{ selected: refState().enabled }}
+                onPress={() => {
+                  const current = refState();
+                  if (!current.enabled && !current.path) {
+                    const first = refFiles()[0];
+                    if (!first) return;
+                    props.onReferenceChange({ enabled: true, path: first.path, channel: 0, name: first.name });
+                  } else {
+                    props.onReferenceChange({ ...current, enabled: !current.enabled });
+                  }
+                }}
+                style={{
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                  borderRadius: 6,
+                  cursor: "pointer",
+                  borderWidth: 1,
+                  borderColor: refState().enabled ? "#3b82f6" : "rgba(127,127,127,0.2)",
+                  backgroundColor: refState().enabled ? "#3b82f6" : "rgba(127,127,127,0.08)",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: "700",
+                    color: refState().enabled ? "#ffffff" : token("foreground"),
+                  }}
+                >
+                  {refState().enabled ? t("scope.referenceDisable") : t("scope.referenceEnable")}
+                </Text>
+              </View>
+              <View
+                role="button"
+                testID="math-ref-clear"
+                accessibilityLabel={t("scope.referenceClear")}
+                onPress={() => props.onReferenceChange({ enabled: false, path: "", channel: 0 })}
+                style={{
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                  borderRadius: 6,
+                  cursor: "pointer",
+                  borderWidth: 1,
+                  borderColor: "rgba(127,127,127,0.2)",
+                  backgroundColor: "rgba(127,127,127,0.06)",
+                }}
+              >
+                <Text style={{ fontSize: 10, fontWeight: "600", color: token("muted-foreground") }}>
+                  {t("scope.referenceClear")}
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+                {t("scope.referenceSource")}
+              </Text>
+              <Each of={refFiles()}>
+                {(item, index) => {
+                  const file = item();
+                  const idx = index();
+                  const selected = () => refState().path === file.path && refState().enabled;
+                  return (
+                    <View
+                      role="button"
+                      testID={`math-ref-file-${idx}`}
+                      accessibilityLabel={file.name}
+                      accessibilityState={{ selected: selected() }}
+                      onPress={() =>
+                        props.onReferenceChange({
+                          enabled: true,
+                          path: file.path,
+                          channel: refState().channel,
+                          name: file.name,
+                        })
+                      }
+                      style={{
+                        paddingLeft: 7,
+                        paddingRight: 7,
+                        paddingTop: 3,
+                        paddingBottom: 3,
+                        borderRadius: 5,
+                        cursor: "pointer",
+                        borderWidth: 1,
+                        borderColor: selected() ? channelColor(REF_CHANNEL, isDark(props.theme())) : "rgba(127,127,127,0.18)",
+                        backgroundColor: selected()
+                          ? "rgba(59,130,246,0.16)"
+                          : "rgba(127,127,127,0.06)",
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: "600", color: token("foreground") }}>
+                        {file.name}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+            {refChannelRow}
+            <Text testID="math-ref-summary" class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+              {refState().enabled && refState().path
+                ? `${refState().name ?? refState().path} · CH${refState().channel}`
+                : "—"}
+            </Text>
+          </View>
         </View>
       )}
     />
