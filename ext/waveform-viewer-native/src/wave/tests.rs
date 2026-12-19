@@ -150,4 +150,3 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
     }
-

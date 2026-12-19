@@ -237,10 +237,17 @@ impl WaveFile {
                 pos = stop;
                 continue;
             }
-            let times = self.time_values(ci, local_start, local_end)?;
             let values = self.channel_values(ci, channel, local_start, local_end)?;
+            self.ensure_time_chunk(ci)?;
+            let Some(times) = self.time_cache.find(&ci) else {
+                pos = stop;
+                continue;
+            };
             for offset in 0..count {
-                let time = times.get(offset).copied().unwrap_or(f64::NAN);
+                let time = times
+                    .get(local_start + offset)
+                    .copied()
+                    .unwrap_or(f64::NAN);
                 let value = values
                     .get(offset)
                     .copied()
