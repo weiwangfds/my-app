@@ -1056,6 +1056,14 @@ impl WaveFile {
                 self.bucket_column_trace(
                     s, level, x0, x1, y0, y1, left, top, width, height, i0, i1, cols,
                 )
+            } else if let Some((level, _, _, count)) = window {
+                if (count as f64) > (cols as f64) * 1.25 {
+                    self.bucket_column_trace(
+                        s, level, x0, x1, y0, y1, left, top, width, height, i0, i1, cols,
+                    )
+                } else {
+                    self.pyramid_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
+                }
             } else {
                 self.pyramid_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
             }
