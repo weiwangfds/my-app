@@ -500,22 +500,40 @@ export function ScopeChart(props: ScopeChartProps) {
     values: number[][];
   } | null>(null);
   let statsTimer: number | undefined;
-  let statsSeq = 0;
+  let statsBusy = false;
+  let statsPending: { key: string; range: [number, number]; channels: number[] } | null = null;
+  const runStatsQueue = async () => {
+    if (statsBusy) return;
+    statsBusy = true;
+    try {
+      while (statsPending) {
+        const request = statsPending;
+        statsPending = null;
+        const values = await computeChannelStats(request.channels, request.range[0], request.range[1]);
+        if (!statsPending) {
+          statsData.set({
+            key: request.key,
+            range: request.range,
+            channels: request.channels,
+            values,
+          });
+        }
+      }
+    } finally {
+      statsBusy = false;
+      if (statsPending) void runStatsQueue();
+    }
+  };
   effect(() => {
     const request = statsRequest();
     clearTimeout(statsTimer);
-    if (!request) return;
-    const seq = ++statsSeq;
+    if (!request) {
+      statsPending = null;
+      return;
+    }
+    statsPending = request;
     statsTimer = setTimeout(() => {
-      void computeChannelStats(request.channels, request.range[0], request.range[1]).then((values) => {
-        if (seq !== statsSeq) return;
-        statsData.set({
-          key: request.key,
-          range: request.range,
-          channels: request.channels,
-          values,
-        });
-      });
+      void runStatsQueue();
     }, 220);
   });
   effect(() => () => clearTimeout(statsTimer));
