@@ -53,6 +53,7 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
+            math: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -123,6 +124,7 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
+            math: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -180,6 +182,7 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
             file: Some(opened.file),
             header: opened.header,
             chunks: opened.chunks,
+            math: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -421,6 +424,59 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
         assert_eq!(flat.len(), 18);
         assert!((flat[0] - 0.5).abs() < 1e-6 && (flat[1] - 0.5).abs() < 1e-6);
         assert!((flat[2] - 1.0).abs() < 1e-9, "flat first bin {}", flat[2]);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
+    fn virtual_math_channel_operations_and_queries() {
+        let csv = temp_file("math.csv");
+        let wfm = temp_file("math.wfm");
+        write_function_csv(&csv, 200, 1e-6, |_| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = 2.0;
+            values[1] = 0.5;
+            values[2] = 0.0;
+            values[3] = -3.5;
+            values[4] = 1.0;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+
+        wave.set_math(1.0, 0.0, 0.0, 1.0);
+        assert!((wave.y(7.0, 5.0) - 2.5).abs() < 1e-6);
+        let values = wave.values_at(10.0);
+        assert_eq!(values.len(), 8);
+        assert!((values[7] - 2.5).abs() < 1e-6);
+        let stats = wave.stats_sync(&[7.0], 0.0, 1e9).unwrap();
+        assert!((stats[0] - 2.5).abs() < 1e-5, "math vmin {}", stats[0]);
+        assert!((stats[1] - 2.5).abs() < 1e-5, "math vmax {}", stats[1]);
+        let ext = wave.extent(7.0, 0.0, 200.0);
+        assert!((ext[0] - 2.5).abs() < 1e-5 && (ext[1] - 2.5).abs() < 1e-5);
+        let trace = wave
+            .trace(7.0, vec![0.0, wave.header.span, 0.0, 3.0, 0.0, 0.0, 12.0, 100.0, 1.0])
+            .unwrap();
+        assert!(trace.starts_with('M') && trace.len() > 4, "math trace {trace}");
+
+        wave.set_math(1.0, 1.0, 0.0, 1.0);
+        assert!((wave.y(7.0, 0.0) - 1.5).abs() < 1e-6);
+        wave.set_math(1.0, 2.0, 0.0, 1.0);
+        assert!((wave.y(7.0, 0.0) - 1.0).abs() < 1e-6);
+        wave.set_math(1.0, 3.0, 0.0, 1.0);
+        assert!((wave.y(7.0, 0.0) - 4.0).abs() < 1e-6);
+        wave.set_math(1.0, 3.0, 0.0, 2.0);
+        assert!(wave.y(7.0, 0.0).is_nan(), "division by zero is a gap");
+        wave.set_math(1.0, 4.0, 0.0, 1.0);
+        assert!((wave.y(7.0, 0.0) + 2.0).abs() < 1e-6);
+        wave.set_math(1.0, 5.0, 3.0, 0.0);
+        assert!((wave.y(7.0, 0.0) - 3.5).abs() < 1e-6);
+        wave.set_math(1.0, 6.0, 0.0, 0.0);
+        assert!((wave.y(7.0, 0.0) - 4.0).abs() < 1e-6);
+
+        wave.set_math(0.0, 0.0, 0.0, 1.0);
+        assert!(wave.y(7.0, 0.0).is_nan());
+        assert_eq!(wave.values_at(10.0).len(), 7);
         let _ = fs::remove_file(csv);
         let _ = fs::remove_file(wfm);
     }

@@ -148,7 +148,10 @@ impl WaveFile {
                 pos = stop;
                 continue;
             }
-            if self.time_cache.find(&ci).is_some() && self.value_cache.find(&ci).is_some() {
+            if channel < super::CHANNELS
+                && self.time_cache.find(&ci).is_some()
+                && self.value_cache.find(&ci).is_some()
+            {
                 let times = self.time_cache.find(&ci).unwrap();
                 let values = self.value_cache.find(&ci).unwrap();
                 let base = channel * rows + local_start;
@@ -245,6 +248,49 @@ impl WaveFile {
                 writer.vline(ye);
             }
         };
+        macro_rules! feed_sample {
+            ($time:expr, $value:expr) => {{
+                let time = $time;
+                let value = $value;
+                if !time.is_finite() || !value.is_finite() {
+                    if current_col.is_some() {
+                        flush(&mut writer, current_col.unwrap(), first, min, max, last);
+                        current_col = None;
+                    }
+                    writer.gap();
+                } else {
+                    let col = ((time - x0) * inv_cols)
+                        .floor()
+                        .clamp(0.0, (cols - 1) as f64) as usize;
+                    match current_col {
+                        Some(active) if active == col => {
+                            if value < min {
+                                min = value;
+                            }
+                            if value > max {
+                                max = value;
+                            }
+                            last = value;
+                        }
+                        Some(active) => {
+                            flush(&mut writer, active, first, min, max, last);
+                            current_col = Some(col);
+                            first = value;
+                            min = value;
+                            max = value;
+                            last = value;
+                        }
+                        None => {
+                            current_col = Some(col);
+                            first = value;
+                            min = value;
+                            max = value;
+                            last = value;
+                        }
+                    }
+                }
+            }};
+        }
         let mut pos = start;
         while pos < end {
             let ci = pos / chunk_rows;
@@ -261,63 +307,41 @@ impl WaveFile {
                 pos = stop;
                 continue;
             }
-            self.ensure_time_chunk(ci)?;
-            self.ensure_value_chunk(ci)?;
-            let Some(times) = self.time_cache.find(&ci) else {
-                pos = stop;
-                continue;
-            };
-            let Some(values) = self.value_cache.find(&ci) else {
-                pos = stop;
-                continue;
-            };
-            let base = channel * rows;
-            for offset in 0..count {
-                let time = times
-                    .get(local_start + offset)
-                    .copied()
-                    .unwrap_or(f64::NAN);
-                let value = values
-                    .get(base + local_start + offset)
-                    .copied()
-                    .map(f64::from)
-                    .unwrap_or(f64::NAN);
-                if !time.is_finite() || !value.is_finite() {
-                    if current_col.is_some() {
-                        flush(&mut writer, current_col.unwrap(), first, min, max, last);
-                        current_col = None;
-                    }
-                    writer.gap();
-                    continue;
+            if channel == super::MATH_CHANNEL {
+                let times = self.time_values(ci, local_start, local_end)?;
+                let values = self.channel_values(ci, channel, local_start, local_end)?;
+                for offset in 0..count {
+                    let time = times.get(offset).copied().unwrap_or(f64::NAN);
+                    let value = values
+                        .get(offset)
+                        .copied()
+                        .map(f64::from)
+                        .unwrap_or(f64::NAN);
+                    feed_sample!(time, value);
                 }
-                let col = ((time - x0) * inv_cols)
-                    .floor()
-                    .clamp(0.0, (cols - 1) as f64) as usize;
-                match current_col {
-                    Some(active) if active == col => {
-                        if value < min {
-                            min = value;
-                        }
-                        if value > max {
-                            max = value;
-                        }
-                        last = value;
-                    }
-                    Some(active) => {
-                        flush(&mut writer, active, first, min, max, last);
-                        current_col = Some(col);
-                        first = value;
-                        min = value;
-                        max = value;
-                        last = value;
-                    }
-                    None => {
-                        current_col = Some(col);
-                        first = value;
-                        min = value;
-                        max = value;
-                        last = value;
-                    }
+            } else {
+                self.ensure_time_chunk(ci)?;
+                self.ensure_value_chunk(ci)?;
+                let Some(times) = self.time_cache.find(&ci) else {
+                    pos = stop;
+                    continue;
+                };
+                let Some(values) = self.value_cache.find(&ci) else {
+                    pos = stop;
+                    continue;
+                };
+                let base = channel * rows;
+                for offset in 0..count {
+                    let time = times
+                        .get(local_start + offset)
+                        .copied()
+                        .unwrap_or(f64::NAN);
+                    let value = values
+                        .get(base + local_start + offset)
+                        .copied()
+                        .map(f64::from)
+                        .unwrap_or(f64::NAN);
+                    feed_sample!(time, value);
                 }
             }
             pos = stop;

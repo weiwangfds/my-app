@@ -35,8 +35,9 @@ An offline oscilloscope waveform viewer built with [NSH](https://nsh.dev) (TSX +
 - Measurement cursor lines (X time / Y voltage) with Δt, ΔV and frequency readouts
 - Automatic visible-range measurements: Vpp, Vmax, Vmin, Mean, RMS, AC RMS, Frequency, Duty, Period, Rise/Fall time, Pulse widths, Top/Base/Vamp, Overshoot/Preshoot and edge counts
 - Offline FFT spectrum per visible channel: Rectangular, Hann, Hamming, Blackman-Harris and Flat-top windows, dBV plot, peak frequency/amplitude and THD
+- Virtual math channel M with A+B, A−B, A×B, A÷B, −A, |A| and A² operations; math values work with waveform lanes, cursors, auto measurements, FFT, search and histograms
 - Offline event search for rising/falling edges and positive/negative pulses with click-to-jump, plus per-channel amplitude histograms
-- Auto measurement, FFT spectrum, event search and histogram panels can be dragged, resized, and popped out into separate native windows
+- Auto measurement, FFT spectrum, event search, histogram and math panels can be dragged, resized, and popped out into separate native windows
 - Right-click sketch annotations: text, time range, rectangle, ellipse, arrow and freehand pen with live preview, color palette, undo, editing, deletion and per-file persistence
 - Library management: rename, delete, upload time, tags and remarks persisted locally
 - English and Simplified Chinese UI via NSH's official `nsh/i18n` and `locales/`; English is the default and the last language choice is persisted

@@ -36,6 +36,9 @@ common.tokenSeparator:
 channel.signal:
   en: "Signal %{index}"
   zh-CN: "信号 %{index}"
+channel.math:
+  en: "Math"
+  zh-CN: "数学"
 app.loading:
   en: "Loading…"
   zh-CN: "正在加载…"
@@ -378,6 +381,12 @@ viewer.hideHistogram:
 viewer.showHistogram:
   en: "Show amplitude histogram"
   zh-CN: "显示幅度直方图"
+viewer.hideMath:
+  en: "Hide math channel"
+  zh-CN: "隐藏数学通道"
+viewer.showMath:
+  en: "Show math channel"
+  zh-CN: "显示数学通道"
 viewer.autoMeasure:
   en: "Auto measurements"
   zh-CN: "自动测量"
@@ -618,6 +627,18 @@ scope.histogram:
 scope.histogramRange:
   en: "Range %{min} – %{max}"
   zh-CN: "范围 %{min} – %{max}"
+scope.math:
+  en: "Math Channel"
+  zh-CN: "数学通道"
+scope.mathEnable:
+  en: "Enable math"
+  zh-CN: "启用数学通道"
+scope.mathDisable:
+  en: "Disable math"
+  zh-CN: "禁用数学通道"
+scope.mathOperation:
+  en: "Operation"
+  zh-CN: "运算"
 scope.annotations:
   en: "Annotations"
   zh-CN: "标注"

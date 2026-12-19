@@ -1181,3 +1181,54 @@ test("offline amplitude histogram plots the visible distribution", async () => {
   await app.press("id:histogram-toggle");
   expect(app.shows("id:histogram-panel")).toBe(false);
 });
+
+test("offline math channel combines channels and drives measurements", async () => {
+  const app = await openUploadedScope("sine-math.csv", makeSineCsv(4096));
+  await app.press("id:math-toggle");
+  await app.waitFor("id:math-panel", { timeout: 20_000 });
+  expect(app.texts().some((text) => text.includes("M = CH0 + CH1"))).toBe(true);
+  expect(app.accessibility("id:math-op-0")?.selected).toBe(true);
+  expect(app.accessibility("id:math-a-0")?.selected).toBe(true);
+  expect(app.accessibility("id:math-b-1")?.selected).toBe(true);
+  expect(app.shows("id:channel-toggle-7")).toBe(false);
+
+  await app.press("id:math-enable");
+  expect(app.accessibility("id:math-enable")?.selected).toBe(true);
+  await app.waitFor("id:channel-label-7", { timeout: 20_000 });
+  expect(app.shows("id:channel-toggle-7")).toBe(true);
+
+  await app.press("id:stats-toggle");
+  await app.waitFor("id:auto-measure-panel", { timeout: 20_000 });
+  await app.waitUntil(
+    () => {
+      const texts = app.texts();
+      return (
+        texts.some(
+          (text) =>
+            text.includes("Vpp 4.000") && text.includes("Vmax 2.000") && text.includes("Vmin -2.000"),
+        ) &&
+        texts.some((text) => text.includes("RMS 1.415")) &&
+        texts.some((text) => text.includes("Freq 10.000 kHz"))
+      );
+    },
+    { timeout: 20_000 },
+  );
+
+  await app.press("id:math-toggle");
+  await app.waitFor("id:math-panel", { timeout: 20_000 });
+  await app.press("id:math-op-2");
+  expect(app.accessibility("id:math-op-2")?.selected).toBe(true);
+  await app.press("id:stats-toggle");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("Vpp 1.000") && text.includes("Vmin 0.000")),
+    { timeout: 20_000 },
+  );
+
+  await app.press("id:math-toggle");
+  await app.waitFor("id:math-panel", { timeout: 20_000 });
+  await app.press("id:math-op-4");
+  expect(app.shows("id:math-b-1")).toBe(false);
+  await app.press("id:math-enable");
+  await app.waitUntil(() => !app.shows("id:channel-label-7"), { timeout: 10_000 });
+  expect(app.shows("id:channel-toggle-7")).toBe(false);
+});

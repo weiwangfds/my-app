@@ -22,6 +22,8 @@ pub(crate) use format::open_wave;
 pub(crate) use ingest::convert_csv_file;
 
 pub const CHANNELS: usize = 7;
+pub(crate) const MATH_CHANNEL: usize = CHANNELS;
+pub(crate) const TOTAL_CHANNELS: usize = CHANNELS + 1;
 pub const CHUNK_ROWS: usize = 65_536;
 pub const PYRAMID_BASE: usize = 16;
 pub const MAX_LEVELS: usize = 12;
@@ -30,6 +32,36 @@ pub(crate) const MAGIC: &[u8; 8] = b"NSHWAVE1";
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const CHUNK_INDEX_ENTRY: usize = 32;
 pub(crate) const BUCKET_BYTES: usize = 8 + CHANNELS * 4 * 4; // time_first + 7 × (first, min, max, last)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MathChannel {
+    pub(crate) op: u8,
+    pub(crate) a: usize,
+    pub(crate) b: usize,
+}
+
+fn math_needs_b(op: u8) -> bool {
+    op <= 3
+}
+
+pub(crate) fn compute_math(op: u8, a: f32, b: f32) -> f32 {
+    match op {
+        0 => a + b,
+        1 => a - b,
+        2 => a * b,
+        3 => {
+            if b.abs() < 1e-9 {
+                f32::NAN
+            } else {
+                a / b
+            }
+        }
+        4 => -a,
+        5 => a.abs(),
+        6 => a * a,
+        _ => f32::NAN,
+    }
+}
 
 static CONVERT_PROGRESS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -147,6 +179,7 @@ pub struct WaveFile {
     file: Option<File>,
     header: Header,
     chunks: Vec<ChunkInfo>,
+    math: Option<MathChannel>,
     time_cache: LruCache<usize, Vec<f64>>,
     value_cache: ValueChunkCache,
     tile_cache: LruCache<(usize, usize), Vec<u8>>,
@@ -239,8 +272,30 @@ impl WaveFile {
         Ok(values.get(local).copied().unwrap_or(f64::NAN))
     }
 
+    fn valid_channel(&self, channel: usize) -> bool {
+        channel < CHANNELS || (channel == MATH_CHANNEL && self.math.is_some())
+    }
+
     fn value_at(&mut self, channel: usize, index: usize) -> Result<f64, String> {
-        if channel >= CHANNELS || index >= self.header.rows as usize {
+        if index >= self.header.rows as usize {
+            return Ok(f64::NAN);
+        }
+        if channel == MATH_CHANNEL {
+            let Some(math) = self.math else {
+                return Ok(f64::NAN);
+            };
+            if math.a >= CHANNELS || (math_needs_b(math.op) && math.b >= CHANNELS) {
+                return Ok(f64::NAN);
+            }
+            let va = self.value_at(math.a, index)?;
+            let vb = if math_needs_b(math.op) {
+                self.value_at(math.b, index)?
+            } else {
+                0.0
+            };
+            return Ok(f64::from(compute_math(math.op, va as f32, vb as f32)));
+        }
+        if channel >= CHANNELS {
             return Ok(f64::NAN);
         }
         let chunk_rows = self.header.chunk_rows as usize;
@@ -441,7 +496,29 @@ impl WaveFile {
         let rows = chunk.rows as usize;
         let start = start.min(rows);
         let end = end.min(rows);
-        if end <= start || channel >= CHANNELS {
+        if end <= start {
+            return Ok(Vec::new());
+        }
+        if channel == MATH_CHANNEL {
+            let Some(math) = self.math else {
+                return Ok(Vec::new());
+            };
+            if math.a >= CHANNELS || (math_needs_b(math.op) && math.b >= CHANNELS) {
+                return Ok(Vec::new());
+            }
+            let av = self.channel_values(ci, math.a, start, end)?;
+            let bv = if math_needs_b(math.op) {
+                self.channel_values(ci, math.b, start, end)?
+            } else {
+                Vec::new()
+            };
+            return Ok(av
+                .iter()
+                .enumerate()
+                .map(|(i, &a)| compute_math(math.op, a, bv.get(i).copied().unwrap_or(0.0)))
+                .collect());
+        }
+        if channel >= CHANNELS {
             return Ok(Vec::new());
         }
         if let Some(values) = self.value_cache.find(&ci) {
@@ -534,7 +611,10 @@ impl WaveFile {
         let (start, end) = self.analysis_range(x0, x1);
         let mut out = Vec::with_capacity(channels.len() * measure::MEASURE_FIELDS);
         for &channel_f in channels {
-            if !channel_f.is_finite() || channel_f < 0.0 || channel_f as usize >= CHANNELS {
+            let valid = channel_f.is_finite()
+                && channel_f >= 0.0
+                && self.valid_channel(channel_f as usize);
+            if !valid {
                 for _ in 0..measure::MEASURE_FIELDS {
                     out.push(f64::NAN);
                 }
@@ -545,6 +625,62 @@ impl WaveFile {
             out.extend_from_slice(&values);
         }
         Ok(out)
+    }
+
+    fn scan_extent_sampled(
+        &mut self,
+        channel: usize,
+        start: usize,
+        end: usize,
+    ) -> Result<(f64, f64), String> {
+        let rows = self.header.rows as usize;
+        let start = start.min(rows);
+        let end = end.min(rows);
+        if end <= start {
+            return Ok((f64::INFINITY, f64::NEG_INFINITY));
+        }
+        let total = end - start;
+        let stride = if total > 262_144 {
+            total.div_ceil(262_144)
+        } else {
+            1
+        };
+        let chunk_rows = self.header.chunk_rows as usize;
+        if chunk_rows == 0 {
+            return Ok((f64::INFINITY, f64::NEG_INFINITY));
+        }
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        let mut pos = start;
+        while pos < end {
+            let ci = pos / chunk_rows;
+            let chunk_start = ci * chunk_rows;
+            let Some(chunk) = self.chunks.get(ci).copied() else {
+                break;
+            };
+            let stop = end.min(chunk_start + chunk.rows as usize);
+            if stop <= pos {
+                break;
+            }
+            let local_start = pos - chunk_start;
+            let local_end = stop - chunk_start;
+            let values = self.channel_values(ci, channel, local_start, local_end)?;
+            let mut index = 0usize;
+            while index < values.len() {
+                let value = f64::from(values[index]);
+                if value.is_finite() {
+                    if value < lo {
+                        lo = value;
+                    }
+                    if value > hi {
+                        hi = value;
+                    }
+                }
+                index += stride;
+            }
+            pos = stop;
+        }
+        Ok((lo, hi))
     }
 }
 
@@ -557,6 +693,7 @@ impl WaveFile {
             file: None,
             header: Header::default(),
             chunks: Vec::new(),
+            math: None,
             time_cache: LruCache::new(TIME_CHUNK_CACHE),
             value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
             tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -574,6 +711,7 @@ impl WaveFile {
             wave.file = Some(opened.file);
             wave.header = opened.header;
             wave.chunks = opened.chunks;
+            wave.math = None;
             wave.time_cache = LruCache::new(TIME_CHUNK_CACHE);
             wave.value_cache = ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES);
             wave.tile_cache = LruCache::new(BUCKET_TILE_CACHE);
@@ -639,26 +777,31 @@ impl WaveFile {
 
     /// Values of every channel at the sample nearest `time` (microseconds).
     pub fn values_at(&mut self, time: f64) -> Vec<f64> {
+        let count = if self.math.is_some() {
+            TOTAL_CHANNELS
+        } else {
+            CHANNELS
+        };
         let n = self.header.rows as usize;
         let Some(index) = self.nearest_index(time) else {
-            return vec![f64::NAN; CHANNELS];
+            return vec![f64::NAN; count];
         };
         if index >= n {
-            return vec![f64::NAN; CHANNELS];
+            return vec![f64::NAN; count];
         }
         let chunk_rows = self.header.chunk_rows as usize;
         if chunk_rows == 0 {
-            return vec![f64::NAN; CHANNELS];
+            return vec![f64::NAN; count];
         }
         let ci = index / chunk_rows;
         let local = index - ci * chunk_rows;
         if self.value_cache.find(&ci).is_some() {
             let Some(chunk) = self.chunks.get(ci) else {
-                return vec![f64::NAN; CHANNELS];
+                return vec![f64::NAN; count];
             };
             let rows = chunk.rows as usize;
             let values = self.value_cache.find(&ci).unwrap();
-            return (0..CHANNELS)
+            let mut out: Vec<f64> = (0..CHANNELS)
                 .map(|channel| {
                     let value = values
                         .get(channel * rows + local)
@@ -671,8 +814,12 @@ impl WaveFile {
                     }
                 })
                 .collect();
+            if self.math.is_some() {
+                out.push(self.value_at(MATH_CHANNEL, index).unwrap_or(f64::NAN));
+            }
+            return out;
         }
-        (0..CHANNELS)
+        (0..count)
             .map(|channel| self.value_at(channel, index).unwrap_or(f64::NAN))
             .collect()
     }
@@ -688,14 +835,14 @@ impl WaveFile {
         x0: f64,
         x1: f64,
     ) -> Result<Vec<f64>, String> {
-        let path = this.with(|wave| {
+        let info = this.with(|wave| {
             if wave.ready() {
-                Some(wave.path.clone())
+                Some((wave.path.clone(), wave.math))
             } else {
                 None
             }
         });
-        let Some(path) = path else {
+        let Some((path, math)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -705,6 +852,7 @@ impl WaveFile {
                 file: Some(opened.file),
                 header: opened.header,
                 chunks: opened.chunks,
+                math,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
@@ -728,14 +876,14 @@ impl WaveFile {
         x1: f64,
         window: f64,
     ) -> Result<Vec<f64>, String> {
-        let path = this.with(|wave| {
+        let info = this.with(|wave| {
             if wave.ready() {
-                Some(wave.path.clone())
+                Some((wave.path.clone(), wave.math))
             } else {
                 None
             }
         });
-        let Some(path) = path else {
+        let Some((path, math)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -745,11 +893,15 @@ impl WaveFile {
                 file: Some(opened.file),
                 header: opened.header,
                 chunks: opened.chunks,
+                math,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
-            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+            if !channel.is_finite()
+                || channel < 0.0
+                || !wave.valid_channel(channel as usize)
+            {
                 return Ok(Vec::new());
             }
             let (start, end) = wave.analysis_range(x0, x1);
@@ -775,14 +927,14 @@ impl WaveFile {
         x1: f64,
         kind: f64,
     ) -> Result<Vec<f64>, String> {
-        let path = this.with(|wave| {
+        let info = this.with(|wave| {
             if wave.ready() {
-                Some(wave.path.clone())
+                Some((wave.path.clone(), wave.math))
             } else {
                 None
             }
         });
-        let Some(path) = path else {
+        let Some((path, math)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -792,11 +944,15 @@ impl WaveFile {
                 file: Some(opened.file),
                 header: opened.header,
                 chunks: opened.chunks,
+                math,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
-            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+            if !channel.is_finite()
+                || channel < 0.0
+                || !wave.valid_channel(channel as usize)
+            {
                 return Ok(Vec::new());
             }
             let (start, end) = wave.analysis_range(x0, x1);
@@ -821,14 +977,14 @@ impl WaveFile {
         x1: f64,
         bins: f64,
     ) -> Result<Vec<f64>, String> {
-        let path = this.with(|wave| {
+        let info = this.with(|wave| {
             if wave.ready() {
-                Some(wave.path.clone())
+                Some((wave.path.clone(), wave.math))
             } else {
                 None
             }
         });
-        let Some(path) = path else {
+        let Some((path, math)) = info else {
             return Ok(Vec::new());
         };
         blocking(move || -> Result<Vec<f64>, String> {
@@ -838,11 +994,15 @@ impl WaveFile {
                 file: Some(opened.file),
                 header: opened.header,
                 chunks: opened.chunks,
+                math,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
-            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+            if !channel.is_finite()
+                || channel < 0.0
+                || !wave.valid_channel(channel as usize)
+            {
                 return Ok(Vec::new());
             }
             let (start, end) = wave.analysis_range(x0, x1);
@@ -855,6 +1015,41 @@ impl WaveFile {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Configures the virtual math channel M (channel index 7).
+    ///
+    /// `enabled` is 0 to disable or nonzero to enable. `op`: 0 add, 1 subtract,
+    /// 2 multiply, 3 divide, 4 invert (-A), 5 abs (|A|), 6 square (A²).
+    /// `a` and `b` are analog channel indices 0..6.
+    pub fn set_math(&mut self, enabled: f64, op: f64, a: f64, b: f64) {
+        if !self.ready() {
+            return;
+        }
+        if !enabled.is_finite() || enabled == 0.0 {
+            self.math = None;
+            return;
+        }
+        if !a.is_finite()
+            || !b.is_finite()
+            || a < 0.0
+            || a >= CHANNELS as f64
+            || b < 0.0
+            || b >= CHANNELS as f64
+        {
+            self.math = None;
+            return;
+        }
+        let op = if op.is_finite() {
+            op.round().clamp(0.0, 6.0) as u8
+        } else {
+            0
+        };
+        self.math = Some(MathChannel {
+            op,
+            a: a as usize,
+            b: b as usize,
+        });
     }
 
     /// Raw value at sample index `i` for channel `s`.
@@ -877,7 +1072,17 @@ impl WaveFile {
         {
             return vec![f64::INFINITY, f64::NEG_INFINITY];
         }
-        match self.minmax_index_range(channel as usize, i0 as usize, i1 as usize) {
+        let s = channel as usize;
+        if s == MATH_CHANNEL {
+            if self.math.is_none() {
+                return vec![f64::INFINITY, f64::NEG_INFINITY];
+            }
+            return match self.scan_extent_sampled(s, i0 as usize, i1 as usize) {
+                Ok((lo, hi)) => vec![lo, hi],
+                Err(_) => vec![f64::INFINITY, f64::NEG_INFINITY],
+            };
+        }
+        match self.minmax_index_range(s, i0 as usize, i1 as usize) {
             Ok((lo, hi)) => vec![lo, hi],
             Err(_) => vec![f64::INFINITY, f64::NEG_INFINITY],
         }
@@ -890,7 +1095,7 @@ impl WaveFile {
             return f64::NAN;
         }
         let s = channel as usize;
-        if s >= CHANNELS {
+        if !self.valid_channel(s) {
             return f64::NAN;
         }
         let i = self.bound_index(time, false).unwrap_or(0);
@@ -920,7 +1125,7 @@ impl WaveFile {
             return Err("trace options are invalid".into());
         }
         let s = channel as usize;
-        if s >= CHANNELS {
+        if !self.valid_channel(s) {
             return Err("channel out of range".into());
         }
         let (x0, x1, y0, y1, left, top, width, height) = (
@@ -959,7 +1164,13 @@ impl WaveFile {
             return Ok(String::new());
         }
         let samples = i1 - i0;
-        if samples <= cols.saturating_mul(2) {
+        if s == MATH_CHANNEL {
+            if samples <= cols.saturating_mul(2) {
+                self.raw_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1)
+            } else {
+                self.column_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
+            }
+        } else if samples <= cols.saturating_mul(2) {
             self.raw_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1)
         } else {
             let window = self.pyramid_window(i0, i1, cols);
@@ -999,9 +1210,9 @@ impl WaveFile {
         if !(x1 > x0) || !(width > 0.0) {
             return Ok(());
         }
-        let Some(path) = this.with(|wave| {
+        let Some((path, math)) = this.with(|wave| {
             if wave.ready() && wave.header.rows > 0 {
-                Some(wave.path.clone())
+                Some((wave.path.clone(), wave.math))
             } else {
                 None
             }
@@ -1015,6 +1226,7 @@ impl WaveFile {
                 file: Some(opened.file),
                 header: opened.header,
                 chunks: opened.chunks,
+                math,
                 time_cache: LruCache::new(TIME_CHUNK_CACHE),
                 value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),

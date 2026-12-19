@@ -3,11 +3,13 @@ import { signal } from "nsh";
 import { WaveFile, WaveFiles } from "waveform-viewer-native";
 
 export const MAX_CHANNELS = 7;
+export const MATH_CHANNEL = MAX_CHANNELS;
+export const TOTAL_CHANNELS = MAX_CHANNELS + 1;
 
 // Tektronix 2/3/4/5/6 Series default channel order: yellow, cyan, red, green, orange, blue, magenta.
 // Dark-surface variants follow bright scope phosphor tones; light variants keep the same hue order darker for contrast on white.
-const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9"];
-const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3"];
+const CHANNEL_COLORS_DARK = ["#f6c90e", "#22d3ee", "#ff5a65", "#32d583", "#ff9f43", "#5b9dff", "#e879f9", "#c4b5fd"];
+const CHANNEL_COLORS_LIGHT = ["#b98200", "#0891b2", "#dc2626", "#15803d", "#c2410c", "#2563eb", "#c026d3", "#6d28d9"];
 const WAVE_CACHE_DIR = ".waveforms";
 
 export interface ChannelDef {
@@ -15,8 +17,39 @@ export interface ChannelDef {
 }
 
 export const CHANNELS: ChannelDef[] = CHANNEL_COLORS_DARK.map((_, i) => ({
-  label: `CH${i}`,
+  label: i === MATH_CHANNEL ? "MATH" : `CH${i}`,
 }));
+
+export const mathRevision = signal(0);
+
+export function applyMathChannel(enabled: boolean, op: number, a: number, b: number): void {
+  const wave = activeWave;
+  if (!wave) return;
+  try {
+    wave.setMath(enabled ? 1 : 0, op, a, b);
+    mathRevision.update((value) => value + 1);
+  } catch {
+    // The wave file may be between loads.
+  }
+}
+
+export async function refreshMathRange(): Promise<void> {
+  const wave = activeWave;
+  const current = meta();
+  if (!wave || !current || !(current.span > 0)) return;
+  try {
+    const flat = await wave.stats([MATH_CHANNEL], 0, current.span);
+    if (activeWave !== wave) return;
+    const latest = meta();
+    if (!latest || !Number.isFinite(flat[0]) || !Number.isFinite(flat[1])) return;
+    const ranges = latest.ranges.slice();
+    while (ranges.length <= MATH_CHANNEL) ranges.push({ min: 0, max: 1 });
+    ranges[MATH_CHANNEL] = { min: flat[0], max: flat[1] };
+    meta.set({ ...latest, ranges });
+  } catch {
+    // Keep the previous range if the math configuration is invalid.
+  }
+}
 
 export function channelColor(index: number, dark = true): string {
   const palette = dark ? CHANNEL_COLORS_DARK : CHANNEL_COLORS_LIGHT;
@@ -184,7 +217,7 @@ export async function computeChannelSpectrum(
   window: number,
 ): Promise<number[]> {
   const wave = activeWave;
-  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= TOTAL_CHANNELS) return [];
   try {
     return await wave.spectrum(channel, x0, x1, window);
   } catch {
@@ -199,7 +232,7 @@ export async function computeChannelEvents(
   kind: number,
 ): Promise<number[]> {
   const wave = activeWave;
-  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= TOTAL_CHANNELS) return [];
   try {
     return await wave.events(channel, x0, x1, kind);
   } catch {
@@ -214,7 +247,7 @@ export async function computeChannelHistogram(
   bins: number,
 ): Promise<number[]> {
   const wave = activeWave;
-  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= TOTAL_CHANNELS) return [];
   try {
     return await wave.histogram(channel, x0, x1, bins);
   } catch {

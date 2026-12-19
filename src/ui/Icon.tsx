@@ -14,6 +14,7 @@ export type IconName =
   | "spectrum"
   | "search"
   | "histogram"
+  | "math"
   | "reset"
   | "back"
   | "rename"
@@ -163,6 +164,16 @@ export function Icon(props: IconProps) {
             cx.roundRect(3.2, 8.2, 2.0, 5.1, 0.4);
             cx.roundRect(6.4, 4.6, 2.0, 8.7, 0.4);
             cx.roundRect(9.6, 6.8, 2.0, 6.5, 0.4);
+            stroke();
+            break;
+          }
+          case "math": {
+            line(2.2, 8, 13.8, 8);
+            line(8, 2.4, 8, 13.6);
+            cx.beginPath();
+            cx.moveTo(2.6, 5.4);
+            cx.bezierCurveTo(4.4, 2.8, 5.9, 2.8, 7.0, 8.0);
+            cx.bezierCurveTo(8.1, 13.2, 9.8, 13.2, 13.4, 5.6);
             stroke();
             break;
           }

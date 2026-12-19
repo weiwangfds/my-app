@@ -2,7 +2,7 @@ import { Canvas, computed, effect, signal, Text, token, View, type Accessor } fr
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
-import { CHANNELS, channelColor, computeChannelHistogram } from "./scopeData";
+import { CHANNELS, channelColor, computeChannelHistogram, mathRevision } from "./scopeData";
 import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 const WINDOW_ID = "histogram-popout";
@@ -39,7 +39,8 @@ export function HistogramPanel(props: HistogramPanelProps) {
     const [x0, x1] = props.range();
     if (!(x1 > x0)) return null;
     const ch = activeChannel();
-    return { channel: ch, range: [x0, x1], key: `${x0}|${x1}|${ch}` };
+    const revision = mathRevision();
+    return { channel: ch, range: [x0, x1], key: `${x0}|${x1}|${ch}|${revision}` };
   });
 
   let timer: number | undefined;

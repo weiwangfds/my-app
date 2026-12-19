@@ -2,7 +2,7 @@ import { computed, effect, Scroll, signal, Text, token, View, type Accessor } fr
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
-import { CHANNELS, channelColor, computeChannelEvents, formatTimeValue } from "./scopeData";
+import { CHANNELS, channelColor, computeChannelEvents, formatTimeValue, mathRevision } from "./scopeData";
 import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 const WINDOW_ID = "search-popout";
@@ -48,11 +48,12 @@ export function SearchPanel(props: SearchPanelProps) {
     if (!(x1 > x0)) return null;
     const ch = activeChannel();
     const eventKind = kind();
+    const revision = mathRevision();
     return {
       channel: ch,
       kind: eventKind,
       range: [x0, x1],
-      key: `${x0}|${x1}|${ch}|${eventKind}`,
+      key: `${x0}|${x1}|${ch}|${eventKind}|${revision}`,
     };
   });
 

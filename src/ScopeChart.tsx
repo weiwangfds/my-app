@@ -8,6 +8,7 @@ import {
   computeChannelStats,
   emptyMeasureState,
   formatTimeValue,
+  mathRevision,
   meta,
   prefetchView,
   sampleChannel,
@@ -61,6 +62,7 @@ import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
 import { SearchPanel } from "./SearchPanel";
 import { HistogramPanel } from "./HistogramPanel";
+import { MathPanel } from "./MathPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
 
@@ -88,10 +90,20 @@ export interface ScopeChartProps {
   showSpectrum: Accessor<boolean>;
   showSearch: Accessor<boolean>;
   showHistogram: Accessor<boolean>;
+  showMath: Accessor<boolean>;
+  mathEnabled: Accessor<boolean>;
+  mathOp: Accessor<number>;
+  mathA: Accessor<number>;
+  mathB: Accessor<number>;
   onStatsOpenChange: (open: boolean) => void;
   onSpectrumOpenChange: (open: boolean) => void;
   onSearchOpenChange: (open: boolean) => void;
   onHistogramOpenChange: (open: boolean) => void;
+  onMathOpenChange: (open: boolean) => void;
+  onMathEnabledChange: (enabled: boolean) => void;
+  onMathOpChange: (op: number) => void;
+  onMathAChange: (channel: number) => void;
+  onMathBChange: (channel: number) => void;
 }
 
 type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -248,6 +260,7 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   const laneRanges = computed<PlotRange[]>(() => {
+    mathRevision();
     const m = meta();
     if (!m) return [];
     return computeLaneRanges(m, lanes(), props.autoRange(), currentRange());
@@ -662,6 +675,7 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   const centerValues = computed(() => {
+    mathRevision();
     if (!meta() || !store.length()) return [] as number[];
     const [x0, x1] = currentRange();
     return store.valuesAt((x0 + x1) / 2);
@@ -678,7 +692,11 @@ export function ScopeChart(props: ScopeChartProps) {
     if (!m) return null;
     const [x0, x1] = currentRange();
     const channels = CHANNELS.map((_, index) => index).filter((index) => props.visibleChannels()[index]);
-    return { range: [x0, x1] as [number, number], channels, key: `${x0}|${x1}|${channels.join(",")}` };
+    return {
+      range: [x0, x1] as [number, number],
+      channels,
+      key: `${x0}|${x1}|${channels.join(",")}|${mathRevision()}`,
+    };
   });
   const statsData = signal<{
     key: string;
@@ -1343,6 +1361,21 @@ export function ScopeChart(props: ScopeChartProps) {
         theme={theme}
         container={chartSize}
         onOpenChange={props.onHistogramOpenChange}
+      />
+
+      <MathPanel
+        open={props.showMath}
+        enabled={props.mathEnabled}
+        op={props.mathOp}
+        a={props.mathA}
+        b={props.mathB}
+        container={chartSize}
+        theme={theme}
+        onOpenChange={props.onMathOpenChange}
+        onEnabledChange={props.onMathEnabledChange}
+        onOpChange={props.onMathOpChange}
+        onAChange={props.onMathAChange}
+        onBChange={props.onMathBChange}
       />
 
       <If when={props.annotationsOpen()}>

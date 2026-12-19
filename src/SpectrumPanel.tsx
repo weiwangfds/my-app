@@ -2,7 +2,7 @@ import { Canvas, computed, effect, signal, Text, token, View, type Accessor } fr
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
-import { CHANNELS, channelColor, computeChannelSpectrum, formatFrequencyHz } from "./scopeData";
+import { CHANNELS, channelColor, computeChannelSpectrum, formatFrequencyHz, mathRevision } from "./scopeData";
 import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 const WINDOWS = [
@@ -49,7 +49,8 @@ export function SpectrumPanel(props: SpectrumPanelProps) {
     if (!(x1 > x0)) return null;
     const ch = activeChannel();
     const win = windowId();
-    return { channel: ch, window: win, range: [x0, x1], key: `${x0}|${x1}|${ch}|${win}` };
+    const revision = mathRevision();
+    return { channel: ch, window: win, range: [x0, x1], key: `${x0}|${x1}|${ch}|${win}|${revision}` };
   });
 
   let timer: number | undefined;

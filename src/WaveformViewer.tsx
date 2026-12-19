@@ -10,12 +10,17 @@ import { LanguageToggle, defaultChannelName, localizeChannelName } from "./i18n"
 import { Hint, Icon } from "./ui/Icon";
 import {
   CHANNELS,
+  MATH_CHANNEL,
+  MAX_CHANNELS,
+  TOTAL_CHANNELS,
+  applyMathChannel,
   channelColor,
   emptyMeasureState,
   ensureLoaded,
   formatTimeValue,
   loadError,
   meta,
+  refreshMathRange,
   type AnnotationDrawTool,
   type AnnotationShapeDraft,
   type AnnotationState,
@@ -30,6 +35,7 @@ import {
   serializeAnnotationState,
 } from "./scope/annotations";
 import {
+  ALL_CHANNEL_IDS,
   AUTO_RANGE_KEY,
   CHANNEL_IDS,
   CHANNEL_NAMES_KEY,
@@ -61,7 +67,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const channelInk = (index: number) => channelColor(index, colorScheme() === "dark");
   const groups = signal<number[][]>(CHANNEL_IDS.map((index) => [index]));
   const heights = signal<number[]>(CHANNEL_IDS.map(() => 1));
-  const fitUnits = signal<number>(CHANNELS.length);
+  const fitUnits = signal<number>(CHANNEL_IDS.length);
   const view = signal<[number, number] | null>(null);
   const measurement = signal<MeasureState>(emptyMeasureState());
   const annotations = signal<AnnotationState>(emptyAnnotationState());
@@ -71,7 +77,9 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const annotationTool = signal<AnnotationDrawTool | null>(null);
   let annotationLoadSeq = 0;
   let annotationTouched = false;
-  const visibleChannels = signal<boolean[]>(CHANNELS.map(() => true));
+  const visibleChannels = signal<boolean[]>(
+    Array.from({ length: TOTAL_CHANNELS }, (_, index) => index < MAX_CHANNELS),
+  );
   const mergeMode = signal(false);
   const mergeSelection = signal<number[]>([]);
   const channelNames = signal<string[]>(CHANNELS.map((_, index) => defaultChannelName(index)));
@@ -85,6 +93,11 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const spectrumOpen = signal(false);
   const searchOpen = signal(false);
   const histogramOpen = signal(false);
+  const mathPanelOpen = signal(false);
+  const mathEnabled = signal(false);
+  const mathOp = signal(0);
+  const mathA = signal(0);
+  const mathB = signal(1);
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const annotationMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
@@ -143,6 +156,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     });
   });
 
+  const legendChannelIds = computed(() => (mathEnabled() ? ALL_CHANNEL_IDS : CHANNEL_IDS));
   const allSeparate = computed(() => groups().every((group) => group.length <= 1));
   const allMerged = computed(() => groups().length <= 1);
   const mergeGroupCount = computed(() => countMergeGroups(groups(), mergeSelection()));
@@ -221,6 +235,69 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const index = editingChannel();
     if (index !== null) setChannelName(index, nameBeforeEdit() || defaultChannelName(index));
     editingChannel.set(null);
+  };
+
+  const updateMathOp = (op: number) => {
+    mathOp.set(op);
+    if (mathEnabled()) {
+      applyMathChannel(true, op, mathA(), mathB());
+      void refreshMathRange();
+    }
+  };
+
+  const updateMathA = (channel: number) => {
+    mathA.set(channel);
+    if (mathEnabled()) {
+      applyMathChannel(true, mathOp(), channel, mathB());
+      void refreshMathRange();
+    }
+  };
+
+  const updateMathB = (channel: number) => {
+    mathB.set(channel);
+    if (mathEnabled()) {
+      applyMathChannel(true, mathOp(), mathA(), channel);
+      void refreshMathRange();
+    }
+  };
+
+  const setMathEnabled = (enabled: boolean) => {
+    LayoutAnimation.configureNext(LANE_TRANSITION);
+    if (enabled) {
+      const nextGroups = groups().map((group) => group.slice());
+      const nextHeights = heights().slice();
+      if (!nextGroups.some((group) => group.includes(MATH_CHANNEL))) {
+        nextGroups.push([MATH_CHANNEL]);
+        nextHeights.push(1);
+      }
+      const flags = visibleChannels().map((on, index) => (index === MATH_CHANNEL ? true : on));
+      applyMathChannel(true, mathOp(), mathA(), mathB());
+      groups.set(nextGroups);
+      heights.set(nextHeights);
+      visibleChannels.set(flags);
+      mathEnabled.set(true);
+      void refreshMathRange();
+      fitUnits.set(activeWeightSum(nextGroups, nextHeights, flags));
+    } else {
+      const nextGroups: number[][] = [];
+      const nextHeights: number[] = [];
+      const currentGroups = groups();
+      const currentHeights = heights();
+      for (let i = 0; i < currentGroups.length; i++) {
+        const filtered = currentGroups[i].filter((channel) => channel !== MATH_CHANNEL);
+        if (filtered.length) {
+          nextGroups.push(filtered);
+          nextHeights.push(currentHeights[i] ?? 1);
+        }
+      }
+      const flags = visibleChannels().map((on, index) => (index === MATH_CHANNEL ? false : on));
+      applyMathChannel(false, mathOp(), mathA(), mathB());
+      groups.set(nextGroups);
+      heights.set(nextHeights);
+      visibleChannels.set(flags);
+      mathEnabled.set(false);
+      fitUnits.set(activeWeightSum(nextGroups, nextHeights, flags));
+    }
   };
 
   const toggleAutoRange = () => {
@@ -342,6 +419,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const items: MenuItem[] = [];
     for (let j = 0; j < CHANNELS.length; j++) {
       if (j === index || group.includes(j)) continue;
+      if (j === MATH_CHANNEL && !mathEnabled()) continue;
       items.push({ label: t("viewer.mergeWith", { channel: CHANNELS[j].label }), onSelect: () => mergeChannels(index, j) });
     }
     if (group.length > 1) {
@@ -509,6 +587,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   spectrumOpen.set(false);
                   searchOpen.set(false);
                   histogramOpen.set(false);
+                  mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -543,6 +622,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   searchOpen.set(false);
                   histogramOpen.set(false);
+                  mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -577,6 +657,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
                   histogramOpen.set(false);
+                  mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -611,6 +692,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                   statsOpen.set(false);
                   spectrumOpen.set(false);
                   searchOpen.set(false);
+                  mathPanelOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -631,6 +713,41 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
               <Icon name="histogram" size={15} color={histogramOpen() ? "inverse" : "foreground"} />
+            </View>
+            <View
+              role="button"
+              testID="math-toggle"
+              accessibilityLabel={mathPanelOpen() ? t("viewer.hideMath") : t("viewer.showMath")}
+              accessibilityState={{ selected: mathPanelOpen() }}
+              tooltip={<Hint label={mathPanelOpen() ? t("viewer.hideMath") : t("viewer.showMath")} />}
+              onPress={() => {
+                const next = !mathPanelOpen();
+                mathPanelOpen.set(next);
+                if (next) {
+                  statsOpen.set(false);
+                  spectrumOpen.set(false);
+                  searchOpen.set(false);
+                  histogramOpen.set(false);
+                  annotationsOpen.set(false);
+                  annotationTool.set(null);
+                }
+              }}
+              style={{
+                ...iconButtonStyle,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                borderWidth: 1,
+                borderColor: mathPanelOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: mathPanelOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+              }}
+              hoverStyle={{
+                backgroundColor: mathPanelOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Icon name="math" size={15} color={mathPanelOpen() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
@@ -685,7 +802,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
           <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600", marginRight: 1 }}>
             {t("viewer.channels")}
           </Text>
-          <Each of={CHANNEL_IDS}>
+          <Each of={legendChannelIds()}>
             {(index) => {
               const idx = index();
               const ch = CHANNELS[idx];
@@ -1064,10 +1181,20 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             showSpectrum={spectrumOpen}
             showSearch={searchOpen}
             showHistogram={histogramOpen}
+            showMath={mathPanelOpen}
+            mathEnabled={mathEnabled}
+            mathOp={mathOp}
+            mathA={mathA}
+            mathB={mathB}
             onStatsOpenChange={(open) => statsOpen.set(open)}
             onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
             onSearchOpenChange={(open) => searchOpen.set(open)}
             onHistogramOpenChange={(open) => histogramOpen.set(open)}
+            onMathOpenChange={(open) => mathPanelOpen.set(open)}
+            onMathEnabledChange={setMathEnabled}
+            onMathOpChange={updateMathOp}
+            onMathAChange={updateMathA}
+            onMathBChange={updateMathB}
           />
         </If>
       </View>
