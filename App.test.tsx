@@ -91,9 +91,7 @@ const openUploadedScope = async (name: string, csv: string) => {
   await app.waitUntil(() => app.shows(`id:wave-file-${name}`), { timeout: 20_000 });
   await app.press(`id:wave-file-${name}`);
   await app.waitFor("id:scope-chart", { timeout: 20_000 });
-  await app.waitUntil(() => app.texts().some((text) => text.includes(`离线数据 ${name}`)), {
-    timeout: 20_000,
-  });
+  await app.waitUntil(() => plotLabel(app).includes("视图"), { timeout: 20_000 });
   return app;
 };
 
@@ -200,7 +198,7 @@ test("uploaded waveform files are listed and open in the viewer", async () => {
 
   await app.press("id:wave-file-demo.csv");
   await app.waitFor("id:scope-chart", { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("离线数据 demo.csv"))).toBe(true);
+  expect(app.shows("id:scope-plot")).toBe(true);
 
   await app.press("id:back-home");
   await app.waitFor("id:home-screen", { timeout: 20_000 });
@@ -210,7 +208,7 @@ test("uploaded waveform files are listed and open in the viewer", async () => {
 test("loads offline act.csv waveforms in stacked lanes with labels on the left", async () => {
   const app = await openScope();
   expect(app.texts()).toContain("示波器波形");
-  expect(app.texts().some((t) => t.includes("离线数据 act.csv") && t.includes("80001 点") && t.includes("7 通道"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("离线数据"))).toBe(false);
   expect(app.shows("id:scope-chart")).toBe(true);
   expect(app.shows("id:scope-plot")).toBe(true);
   expect(app.shows("id:shared-x-axis")).toBe(true);
@@ -1272,6 +1270,7 @@ test("offline trigger search scans the full capture, not only the visible view",
   expect(summary).toContain("41 个触发点");
   expect(plotLabel(app)).toContain("触发点标记 0 µs");
   expect(viewRange(app)).toBe("视图 0.00 µs – 409.50 µs");
+  expect(app.texts().some((t) => t.includes("离线数据"))).toBe(false);
 
   await app.press("id:trigger-event-4");
   await app.waitUntil(() => viewRange(app) !== "视图 0.00 µs – 409.50 µs", { timeout: 10_000 });

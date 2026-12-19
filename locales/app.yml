@@ -315,12 +315,6 @@ language.switchZh:
 language.switchEn:
   en: "Switch to English"
   zh-CN: "Switch to English"
-dataset.loading:
-  en: "Loading offline data…"
-  zh-CN: "正在加载离线数据…"
-dataset.info:
-  en: "Offline data %{name} · %{rows} samples · %{channels} channels · %{span}"
-  zh-CN: "离线数据 %{name} · %{rows} 点 · %{channels} 通道 · %{span}"
 viewer.mergeWith:
   en: "Merge with %{channel}"
   zh-CN: "与 %{channel} 合并"

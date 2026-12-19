@@ -1,7 +1,6 @@
 import { colorScheme, computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { basename } from "path";
 import { t } from "nsh/i18n";
 import { AnnotationEditor } from "./AnnotationEditor";
 import { ThemeToggle } from "./appearance";
@@ -17,7 +16,6 @@ import {
   channelColor,
   emptyMeasureState,
   ensureLoaded,
-  formatTimeValue,
   loadError,
   meta,
   refreshMathRange,
@@ -143,17 +141,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
         );
       })
       .catch(() => {});
-  });
-
-  const datasetInfo = computed(() => {
-    const m = meta();
-    if (!m) return t("dataset.loading");
-    return t("dataset.info", {
-      name: basename(m.path),
-      rows: m.rows,
-      channels: m.channels,
-      span: formatTimeValue(m.span, m.span),
-    });
   });
 
   const legendChannelIds = computed(() => (mathEnabled() ? ALL_CHANNEL_IDS : CHANNEL_IDS));
@@ -459,26 +446,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700", letterSpacing: -0.2 }}>
               {t("viewer.title")}
             </Text>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                paddingLeft: 9,
-                paddingRight: 9,
-                paddingTop: 4,
-                paddingBottom: 4,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: "rgba(127,127,127,0.14)",
-                backgroundColor: "rgba(127,127,127,0.05)",
-              }}
-            >
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#10b981" }} />
-              <Text testID="dataset-info" class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-                {datasetInfo()}
-              </Text>
-            </View>
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
