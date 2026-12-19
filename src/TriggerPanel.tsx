@@ -8,7 +8,7 @@ import {
   MAX_CHANNELS,
   channelColor,
   computeTriggerEvents,
-  formatTimeValue,
+  formatTimeAdaptive,
   mathRevision,
 } from "./scopeData";
 import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
@@ -443,7 +443,6 @@ function TriggerBody(props: {
             </Text>
           );
         }
-        const span = v.job.range[1] - v.job.range[0];
         return (
           <Scroll style={{ flex: 1 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
@@ -454,7 +453,7 @@ function TriggerBody(props: {
                     <View
                       role="button"
                       testID={`trigger-event-${event.index}`}
-                      accessibilityLabel={`${t("scope.trigger")} ${event.index + 1} ${formatTimeValue(event.time, span)}`}
+                      accessibilityLabel={`${t("scope.trigger")} ${event.index + 1} ${formatTimeAdaptive(event.time)}`}
                       onPress={() => props.onJump(event.time)}
                       style={{
                         flexDirection: "row",
@@ -475,7 +474,7 @@ function TriggerBody(props: {
                         {`#${event.index + 1}`}
                       </Text>
                       <Text class="text-foreground" style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}>
-                        {formatTimeValue(event.time, span)}
+                        {formatTimeAdaptive(event.time)}
                       </Text>
                     </View>
                   );

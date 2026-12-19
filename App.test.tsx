@@ -1196,7 +1196,7 @@ test("offline trigger search supports level and transition conditions", async ()
   expect(app.value("id:trigger-value1-0")).toBe("0.5");
   expect(app.value("id:trigger-value2-0")).toBe("0.5");
   await app.waitUntil(
-    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.10 ms"),
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("99.50 µs"),
     { timeout: 20_000 },
   );
   await app.press("id:trigger-toggle");
@@ -1218,7 +1218,7 @@ test("offline trigger search combines conditions with AND/OR logic", async () =>
   await app.clear("id:trigger-value1-1");
   await app.type("id:trigger-value1-1", "0.5");
   await app.waitUntil(
-    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.03 ms"),
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("25.00 µs"),
     { timeout: 20_000 },
   );
   expect(app.accessibility("id:trigger-logic-0")?.selected).toBe(true);
@@ -1226,7 +1226,7 @@ test("offline trigger search combines conditions with AND/OR logic", async () =>
   await app.press("id:trigger-logic-1");
   expect(app.accessibility("id:trigger-logic-1")?.selected).toBe(true);
   await app.waitUntil(
-    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0.00 ms"),
+    () => (app.accessibility("id:trigger-event-0")?.label ?? "").includes("0 µs"),
     { timeout: 20_000 },
   );
 

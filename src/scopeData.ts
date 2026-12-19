@@ -308,6 +308,31 @@ export function formatTimeValue(us: number, spanUs: number): string {
   return `${(us * unit.perUs).toFixed(2)} ${unit.name}`;
 }
 
+/** Formats a single time value with an automatically chosen s/ms/µs/ns/ps unit and readable precision. */
+export function formatTimeAdaptive(us: number): string {
+  if (!Number.isFinite(us)) return "—";
+  const abs = Math.abs(us);
+  if (abs === 0) return "0 µs";
+  let value = us;
+  let unit = "µs";
+  if (abs >= 1e6) {
+    value = us / 1e6;
+    unit = "s";
+  } else if (abs >= 1e3) {
+    value = us / 1e3;
+    unit = "ms";
+  } else if (abs < 1e-3) {
+    value = us * 1e6;
+    unit = "ps";
+  } else if (abs < 1) {
+    value = us * 1e3;
+    unit = "ns";
+  }
+  const magnitude = Math.abs(value);
+  const decimals = magnitude >= 1000 ? 0 : magnitude >= 100 ? 1 : magnitude >= 10 ? 2 : magnitude >= 1 ? 3 : 4;
+  return `${value.toFixed(decimals)} ${unit}`;
+}
+
 export function formatFrequencyHz(hz: number): string {
   if (!Number.isFinite(hz) || !(hz > 0)) return "—";
   if (hz >= 1e9) return `${(hz / 1e9).toFixed(3)} GHz`;
