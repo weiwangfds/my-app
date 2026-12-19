@@ -1099,6 +1099,8 @@ test("measurement and spectrum panels drag, resize, and pop out into new windows
   await app.waitUntil(() => app.windowIds().includes("auto-measure-popout"), { timeout: 10_000 });
   const autoPopout = app.window("auto-measure-popout");
   expect(autoPopout.state()).not.toBeNull();
+  expect(app.shows("id:auto-measure-panel")).toBe(false);
+  expect(app.accessibility("id:stats-toggle")?.selected).toBe(false);
   await autoPopout.pressClose();
   await app.waitUntil(() => !app.windowIds().includes("auto-measure-popout"), { timeout: 10_000 });
 
@@ -1124,8 +1126,12 @@ test("measurement and spectrum panels drag, resize, and pop out into new windows
   await app.press("id:spectrum-panel-popout");
   await app.waitUntil(() => app.windowIds().includes("spectrum-popout"), { timeout: 10_000 });
   expect(app.window("spectrum-popout").state()).not.toBeNull();
-
-  await app.press("id:spectrum-toggle");
-  await app.waitUntil(() => !app.windowIds().includes("spectrum-popout"), { timeout: 10_000 });
   expect(app.shows("id:spectrum-panel")).toBe(false);
+  expect(app.accessibility("id:spectrum-toggle")?.selected).toBe(false);
+
+  await app.window("spectrum-popout").pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("spectrum-popout"), { timeout: 10_000 });
+  await app.press("id:spectrum-toggle");
+  await app.waitFor("id:spectrum-panel", { timeout: 20_000 });
+  expect(app.accessibility("id:spectrum-toggle")?.selected).toBe(true);
 });

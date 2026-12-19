@@ -988,6 +988,8 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             boxZoom={boxZoom}
             showStats={statsOpen}
             showSpectrum={spectrumOpen}
+            onStatsOpenChange={(open) => statsOpen.set(open)}
+            onSpectrumOpenChange={(open) => spectrumOpen.set(open)}
           />
         </If>
       </View>

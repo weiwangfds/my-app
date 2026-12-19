@@ -1,5 +1,5 @@
 import { Canvas, computed, effect, pixelRatio, Scroll, signal, Text, token, View, type Accessor, type GestureResponderEvent, type Signal, type ViewRef, type WheelEvent } from "nsh";
-import { Menu, type MenuItem } from "nsh/desktop";
+import { Menu, Window, type MenuItem } from "nsh/desktop";
 import { isDark, resolveTheme } from "nsh-o11y";
 import {
   CHANNELS,
@@ -57,7 +57,7 @@ import {
 } from "./scope/model";
 import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
 import { t } from "nsh/i18n";
-import { AutoMeasurePanel } from "./AutoMeasurePanel";
+import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
@@ -84,6 +84,8 @@ export interface ScopeChartProps {
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
   showSpectrum: Accessor<boolean>;
+  onStatsOpenChange: (open: boolean) => void;
+  onSpectrumOpenChange: (open: boolean) => void;
 }
 
 type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -655,7 +657,7 @@ export function ScopeChart(props: ScopeChartProps) {
   };
 
   const statsRequest = computed(() => {
-    if (!props.showStats()) return null;
+    if (!props.showStats() && Window.get(AUTO_MEASURE_WINDOW_ID) === null) return null;
     const m = meta();
     if (!m) return null;
     const [x0, x1] = currentRange();
@@ -1296,6 +1298,7 @@ export function ScopeChart(props: ScopeChartProps) {
         channelNames={props.channelNames}
         theme={theme}
         container={chartSize}
+        onOpenChange={props.onStatsOpenChange}
       />
 
       <SpectrumPanel
@@ -1304,6 +1307,7 @@ export function ScopeChart(props: ScopeChartProps) {
         visibleChannels={props.visibleChannels}
         theme={theme}
         container={chartSize}
+        onOpenChange={props.onSpectrumOpenChange}
       />
 
       <If when={props.annotationsOpen()}>

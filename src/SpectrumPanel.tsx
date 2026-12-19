@@ -22,6 +22,7 @@ export interface SpectrumPanelProps {
   visibleChannels: Accessor<boolean[]>;
   theme: Accessor<ChartTheme>;
   container: Accessor<FloatingPanelBounds>;
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface SpectrumRequest {
@@ -82,10 +83,6 @@ export function SpectrumPanel(props: SpectrumPanelProps) {
     }, 180);
   });
   effect(() => () => clearTimeout(timer));
-  effect(() => {
-    if (props.mode === "window" || props.open()) return;
-    Window.get(WINDOW_ID)?.close();
-  });
   effect(() => () => {
     if (props.mode !== "window") Window.get(WINDOW_ID)?.close();
   });
@@ -145,6 +142,7 @@ export function SpectrumPanel(props: SpectrumPanelProps) {
           restoreBounds: true,
         },
       );
+      props.onOpenChange?.(false);
     } catch {
       // Separate windows need the desktop `windows` capability.
     }

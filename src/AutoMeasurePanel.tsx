@@ -23,7 +23,8 @@ const formatVoltage = (value: number | undefined) =>
 const formatDuration = (value: number | undefined) =>
   Number.isFinite(value) ? formatTimeValue(value as number, value as number) : "—";
 
-const WINDOW_ID = "auto-measure-popout";
+export const AUTO_MEASURE_WINDOW_ID = "auto-measure-popout";
+const WINDOW_ID = AUTO_MEASURE_WINDOW_ID;
 
 export interface AutoMeasurePanelProps {
   open: Accessor<boolean>;
@@ -32,13 +33,10 @@ export interface AutoMeasurePanelProps {
   channelNames: Accessor<string[]>;
   theme: Accessor<ChartTheme>;
   container: Accessor<FloatingPanelBounds>;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
-  effect(() => {
-    if (props.mode === "window" || props.open()) return;
-    Window.get(WINDOW_ID)?.close();
-  });
   effect(() => () => {
     if (props.mode !== "window") Window.get(WINDOW_ID)?.close();
   });
@@ -64,6 +62,7 @@ export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
           restoreBounds: true,
         },
       );
+      props.onOpenChange?.(false);
     } catch {
       // Separate windows need the desktop `windows` capability.
     }
