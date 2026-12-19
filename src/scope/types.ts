@@ -31,6 +31,11 @@ export interface BoxRect {
   y1: number;
 }
 
+export interface TriggerMarker {
+  time: number;
+  channels: number[];
+}
+
 export interface LaneAnimState {
   progress: number;
   from: Record<string, { top: number; height: number }>;

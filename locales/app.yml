@@ -604,8 +604,11 @@ scope.triggerCount:
   en: "%{count} triggers"
   zh-CN: "%{count} 个触发点"
 scope.triggerNoMatch:
-  en: "No matching trigger points in this view"
-  zh-CN: "当前视图没有匹配触发点"
+  en: "No matching trigger points in this capture"
+  zh-CN: "当前波形没有匹配触发点"
+scope.triggerMarker:
+  en: "Trigger marker %{time}"
+  zh-CN: "触发点标记 %{time}"
 scope.triggerInvalid:
   en: "Enter valid numeric trigger values"
   zh-CN: "请输入有效的触发数值"

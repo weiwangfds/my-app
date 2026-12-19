@@ -14,7 +14,7 @@ import {
 } from "../scopeData";
 import { t as tr } from "nsh/i18n";
 import { Y_AXIS } from "./constants";
-import type { AnnotationPreview, BoxRect, HoverInfo, LaneAnimState, PlotRange } from "./types";
+import type { AnnotationPreview, BoxRect, HoverInfo, LaneAnimState, PlotRange, TriggerMarker } from "./types";
 
 export interface WaveLanesContext {
   theme: () => ChartTheme;
@@ -132,6 +132,8 @@ export interface ScopeOverlayContext {
   currentRange: () => [number, number];
   channelLanes: () => number[];
   voltToY: (channel: number, value: number, height: number) => number;
+  sample: (channel: number, time: number) => number;
+  triggerMarker: () => TriggerMarker | null;
   boxSelection: () => BoxRect | null;
   hoverInfo: () => HoverInfo | null;
 }
@@ -149,6 +151,8 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
     currentRange,
     channelLanes,
     voltToY,
+    sample,
+    triggerMarker,
     boxSelection,
     hoverInfo,
   } = ctx;
@@ -753,6 +757,39 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                 cx.fillStyle = lines[i].color;
                 cx.fillText(lines[i].text, bx + 9, by + 10 + i * lineH);
               }
+              }
+              const trigger = triggerMarker();
+              if (span0 > 0 && trigger && Number.isFinite(trigger.time)) {
+                const triggerX = ((trigger.time - x0) / span0) * width;
+                if (triggerX >= -1 && triggerX <= width + 1) {
+                  const px = Math.round(Math.max(0, Math.min(width, triggerX))) + 0.5;
+                  cx.save();
+                  cx.strokeStyle = "#f59e0b";
+                  cx.lineWidth = 1.4;
+                  cx.setLineDash([5, 4]);
+                  cx.beginPath();
+                  cx.moveTo(px, 0);
+                  cx.lineTo(px, height);
+                  cx.stroke();
+                  cx.setLineDash([]);
+                  const channelToLane = channelLanes();
+                  for (const channel of trigger.channels) {
+                    const lane = channelToLane[channel];
+                    if (lane === undefined || lane < 0) continue;
+                    const value = sample(channel, trigger.time);
+                    if (!Number.isFinite(value)) continue;
+                    const py = voltToY(channel, value, height);
+                    if (!(py >= 0 && py <= height)) continue;
+                    cx.beginPath();
+                    cx.arc(px, py, 4, 0, Math.PI * 2);
+                    cx.fillStyle = "#f59e0b";
+                    cx.fill();
+                    cx.lineWidth = 1.6;
+                    cx.strokeStyle = t.surface;
+                    cx.stroke();
+                  }
+                  cx.restore();
+                }
               }
               drawMeasurements();
 }

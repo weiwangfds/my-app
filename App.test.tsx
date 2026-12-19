@@ -1251,6 +1251,13 @@ test("offline trigger search scans the full capture, not only the visible view",
   await app.wait(500);
   const summary = app.texts().find((text) => text.includes("个触发点")) ?? "";
   expect(summary).toContain("41 个触发点");
+  expect(plotLabel(app)).toContain("触发点标记 0 µs");
+  expect(viewRange(app)).toBe("视图 0.00 µs – 409.50 µs");
+
+  await app.press("id:trigger-event-4");
+  await app.waitUntil(() => viewRange(app) !== "视图 0.00 µs – 409.50 µs", { timeout: 10_000 });
+  expect(viewRange(app)).toBe("视图 194.75 µs – 604.25 µs");
+  expect(plotLabel(app)).toContain("触发点标记 399.5 µs");
 });
 
 test("offline amplitude histogram plots the visible distribution", async () => {

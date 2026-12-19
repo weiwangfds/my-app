@@ -76,7 +76,7 @@ export interface TriggerPanelProps {
   visibleChannels: Accessor<boolean[]>;
   theme: Accessor<ChartTheme>;
   container: Accessor<FloatingPanelBounds>;
-  onJump: (time: number) => void;
+  onJump: (time: number, channels: number[]) => void;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -99,7 +99,7 @@ function TriggerBody(props: {
   view: Accessor<TriggerView | null>;
   visibleChannels: Accessor<boolean[]>;
   theme: Accessor<ChartTheme>;
-  onJump: (time: number) => void;
+  onJump: (time: number, channels: number[]) => void;
 }) {
   const channelChoices = computed(() =>
     CHANNELS.map((_, index) => index).filter(
@@ -454,7 +454,12 @@ function TriggerBody(props: {
                       role="button"
                       testID={`trigger-event-${event.index}`}
                       accessibilityLabel={`${t("scope.trigger")} ${event.index + 1} ${formatTimeAdaptive(event.time)}`}
-                      onPress={() => props.onJump(event.time)}
+                      onPress={() =>
+                        props.onJump(
+                          event.time,
+                          Array.from(new Set(conditions().map((condition) => condition.channel))),
+                        )
+                      }
                       style={{
                         flexDirection: "row",
                         alignItems: "center",

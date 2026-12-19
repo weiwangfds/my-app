@@ -7,6 +7,7 @@ import {
   clampView,
   computeChannelStats,
   emptyMeasureState,
+  formatTimeAdaptive,
   formatTimeValue,
   mathRevision,
   meta,
@@ -56,7 +57,7 @@ import {
   scaleLaneHeights,
   totalLaneHeight,
 } from "./scope/model";
-import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
+import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange, TriggerMarker } from "./scope/types";
 import { t } from "nsh/i18n";
 import { AutoMeasurePanel, AUTO_MEASURE_WINDOW_ID } from "./AutoMeasurePanel";
 import { SpectrumPanel } from "./SpectrumPanel";
@@ -134,6 +135,7 @@ export function ScopeChart(props: ScopeChartProps) {
   const laneAnim = signal<{ progress: number; from: Record<string, { top: number; height: number }> } | null>(null);
   let laneAnimFrame: number | undefined;
   const displayRange = signal<[number, number] | null>(null);
+  const triggerMarker = signal<TriggerMarker | null>(null);
   const chartSize = signal({ width: 0, height: 0 });
   const interactive = signal(false);
   let interactiveTimer: number | undefined;
@@ -818,9 +820,16 @@ export function ScopeChart(props: ScopeChartProps) {
     return buildAnnotationLabel(props.annotations(), x0, x1);
   });
 
+  const triggerMarkerLabel = computed(() => {
+    const marker = triggerMarker();
+    return marker === null ? "" : t("scope.triggerMarker", { time: formatTimeAdaptive(marker.time) });
+  });
+
   const cursorLabel = computed(() => {
     const [x0, x1] = currentRange();
-    return buildCursorLabel(lanes(), meta() !== null, x0, x1, hoverInfo(), markerLabel(), annotationLabel());
+    const base = buildCursorLabel(lanes(), meta() !== null, x0, x1, hoverInfo(), markerLabel(), annotationLabel());
+    const marker = triggerMarkerLabel();
+    return marker ? `${base}；${marker}` : base;
   });
 
   const onLaneGrant = (laneIndex: number, e: GestureResponderEvent) => {
@@ -1193,7 +1202,7 @@ export function ScopeChart(props: ScopeChartProps) {
                       }}
                     />
                   </View>
-                </If>
+                </>
               );
             }}
           </Each>
@@ -1305,6 +1314,8 @@ export function ScopeChart(props: ScopeChartProps) {
                 currentRange,
                 channelLanes,
                 voltToY,
+                sample: sampleChannel,
+                triggerMarker,
                 boxSelection,
                 hoverInfo,
               });
