@@ -10,8 +10,11 @@ import { loadAppearance } from "./src/appearance";
 import { t } from "nsh/i18n";
 import { WaveformViewer } from "./src/WaveformViewer";
 import { waveCachePath } from "./src/scopeData";
+import { installNativeWaveBackend } from "./src/nativeWaveBackend";
 import { annotationStorageKey } from "./src/scope/annotations";
 import { loadLanguage } from "./src/i18n";
+
+installNativeWaveBackend();
 
 const STORAGE_DIR_KEY = "waveform-storage-dir";
 const FILE_META_KEY = "waveform-file-meta";

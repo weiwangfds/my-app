@@ -1,4 +1,3 @@
-import { basename } from "path";
 import { colorScheme, computed, createMotion, effect, LayoutAnimation, motions, signal, Storage, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
@@ -316,9 +315,6 @@ export function WaveformViewer(props: {
 
   const referenceFiles = computed(() => {
     const list = props.files ?? [];
-    const currentPath = props.path.toLowerCase().endsWith(".wfm")
-      ? props.path
-      : `${props.path}.wfm`;
     const seen = new Set<string>();
     const out: { name: string; path: string }[] = [];
     for (const file of list) {
@@ -326,8 +322,11 @@ export function WaveformViewer(props: {
       seen.add(file.path);
       out.push({ name: file.name, path: file.path });
     }
+    const normalized = props.path.toLowerCase().endsWith(".wfm") ? props.path : `${props.path}.wfm`;
+    const currentPath = seen.has(props.path) ? props.path : normalized;
     if (currentPath && !seen.has(currentPath)) {
-      out.unshift({ name: basename(currentPath), path: currentPath });
+      const parts = currentPath.split(/[\\/]/);
+      out.unshift({ name: parts[parts.length - 1] || currentPath, path: currentPath });
     }
     return out;
   });

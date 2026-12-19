@@ -1,4 +1,4 @@
-import { computed, signal, Text, View, type Accessor, type GestureResponderEvent, type JSX } from "nsh";
+import { computed, platform, signal, Text, View, type Accessor, type GestureResponderEvent, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Hint, Icon } from "./ui/Icon";
 
@@ -192,7 +192,7 @@ export function FloatingPanel(props: FloatingPanelProps) {
             </Text>
             <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>{props.headerExtra?.()}</View>
           </View>
-          <If when={props.onPopout !== undefined}>
+          <If when={props.onPopout !== undefined && platform.name !== "web"}>
             <View
               role="button"
               testID={`${props.testID}-popout`}

@@ -1,0 +1,11 @@
+.git
+.gitignore
+.DS_Store
+.nsh
+target
+**/target
+dist
+dist-web
+docs
+web-dist
+*.log

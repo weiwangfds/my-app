@@ -1,6 +1,15 @@
-import { basename, dirname, join } from "path";
 import { signal } from "nsh";
-import { WaveFile, WaveFiles } from "waveform-viewer-native";
+import {
+  activeBackend,
+  dataRevision,
+  type OpenedWave,
+  type WaveBackend,
+  type WaveEngine,
+  installWaveBackend,
+  waveCachePath,
+  waveDisplayPath,
+  waveSourcePath,
+} from "./waveEngine";
 
 export const MAX_CHANNELS = 7;
 export const MATH_CHANNEL = MAX_CHANNELS;
@@ -34,8 +43,6 @@ const CHANNEL_COLORS_LIGHT = [
   "#be185d",
   "#64748b",
 ];
-const WAVE_CACHE_DIR = ".waveforms";
-
 export interface ChannelDef {
   label: string;
 }
@@ -154,21 +161,7 @@ export interface DatasetMeta {
 export const meta = signal<DatasetMeta | null>(null);
 export const loadError = signal<string | null>(null);
 
-export function waveCachePath(sourcePath: string): string {
-  if (sourcePath.toLowerCase().endsWith(".wfm")) return sourcePath;
-  return join(dirname(sourcePath), WAVE_CACHE_DIR, `${basename(sourcePath)}.wfm`);
-}
-
-export function waveDisplayPath(path: string): string {
-  return path.toLowerCase().endsWith(".wfm") ? path.slice(0, -4) : path;
-}
-
-export function waveSourcePath(path: string): string | null {
-  if (!path.toLowerCase().endsWith(".wfm")) return null;
-  const parent = dirname(path);
-  if (basename(parent) !== WAVE_CACHE_DIR) return null;
-  return join(dirname(parent), basename(path).slice(0, -4));
-}
+export { waveCachePath, waveDisplayPath, waveSourcePath };
 
 export function decodeWaveMeta(displayPath: string, values: number[]): DatasetMeta {
   const rows = Math.max(0, Math.floor(values[0] ?? 0));
@@ -187,7 +180,7 @@ export function decodeWaveMeta(displayPath: string, values: number[]): DatasetMe
   return { path: displayPath, rows, channels, span, step, invalid, ranges };
 }
 
-let activeWave: WaveFile | null = null;
+let activeWave: WaveEngine | null = null;
 
 const traceOptions = (o: {
   x0: number;
@@ -208,6 +201,7 @@ export const store = {
     return m ? m.rows : 0;
   },
   lowerBound(x: number): number {
+    dataRevision();
     if (!activeWave) return 0;
     try {
       return activeWave.lowerBound(x);
@@ -216,6 +210,7 @@ export const store = {
     }
   },
   upperBound(x: number): number {
+    dataRevision();
     if (!activeWave) return 0;
     try {
       return activeWave.upperBound(x);
@@ -224,6 +219,7 @@ export const store = {
     }
   },
   nearest(x: number): number {
+    dataRevision();
     if (!activeWave) return -1;
     try {
       return activeWave.nearest(x);
@@ -232,6 +228,7 @@ export const store = {
     }
   },
   extent(channel: number, i0: number, i1: number): [number, number] {
+    dataRevision();
     if (!activeWave) return [Infinity, -Infinity];
     try {
       const range = activeWave.extent(channel, i0, i1);
@@ -241,6 +238,7 @@ export const store = {
     }
   },
   y(channel: number, index: number): number {
+    dataRevision();
     if (!activeWave) return NaN;
     try {
       return activeWave.y(channel, index);
@@ -249,6 +247,7 @@ export const store = {
     }
   },
   valuesAt(time: number): number[] {
+    dataRevision();
     if (!activeWave) return [];
     try {
       return activeWave.valuesAt(time);
@@ -270,6 +269,7 @@ export const store = {
       density?: number;
     },
   ): string {
+    dataRevision();
     if (!activeWave) return "";
     try {
       return activeWave.trace(channel, traceOptions(options));
@@ -514,6 +514,7 @@ export interface AnnotationState {
 }
 
 export function sampleChannel(channel: number, time: number): number {
+  dataRevision();
   if (!activeWave) return NaN;
   try {
     return activeWave.sample(channel, time);
@@ -524,7 +525,7 @@ export function sampleChannel(channel: number, time: number): number {
 
 let loadSeq = 0;
 let prefetchBusy = false;
-let prefetchNext: { wave: WaveFile; opts: number[] } | null = null;
+let prefetchNext: { wave: WaveEngine; opts: number[] } | null = null;
 
 export function prefetchView(x0: number, x1: number, width: number, density: number, center: number): void {
   const wave = activeWave;
@@ -566,56 +567,18 @@ export function ensureLoaded(path: string): Promise<void> {
   loadError.set(null);
   return (async () => {
     try {
-      let dataPath = path;
-      if (!path.toLowerCase().endsWith(".wfm")) {
-        dataPath = waveCachePath(path);
-        await WaveFiles.convertCsv(path, dataPath);
-        if (seq !== loadSeq) return;
-      }
-      let wave = new WaveFile(dataPath);
-      let values: number[] = [];
-      try {
-        values = await wave.open();
-      } catch (openError) {
-        let recovered: WaveFile | null = null;
-        const source = waveSourcePath(dataPath);
-        if (source) {
-          try {
-            await WaveFiles.convertCsv(source, dataPath);
-            if (seq !== loadSeq) return;
-            recovered = new WaveFile(dataPath);
-            values = await recovered.open();
-          } catch {
-            recovered = null;
-          }
-        }
-        if (!recovered) throw openError;
-        wave = recovered;
-      }
+      const currentBackend = activeBackend();
+      if (!currentBackend) throw new Error("No waveform backend installed");
+      const opened: OpenedWave = await currentBackend.open(path);
       if (seq !== loadSeq) {
         try {
-          wave.dispose();
+          opened.engine.dispose();
         } catch {
           // Already disposed.
         }
         return;
       }
-      const span = values[2] ?? 0;
-      if (span > 0) {
-        try {
-          await wave.prefetch([0, span, 1600, 2, span / 2]);
-        } catch {
-          // The first draw falls back to synchronous reads if prefetch fails.
-        }
-        if (seq !== loadSeq) {
-          try {
-            wave.dispose();
-          } catch {
-            // Already disposed.
-          }
-          return;
-        }
-      }
+      const wave = opened.engine;
       activeWave = wave;
       const ref = referenceState();
       if (ref.enabled && ref.path) {
@@ -626,7 +589,7 @@ export function ensureLoaded(path: string): Promise<void> {
           // Ignore a stale reference path; the user can pick another one.
         }
       }
-      meta.set(decodeWaveMeta(waveDisplayPath(path), values));
+      meta.set(decodeWaveMeta(opened.displayPath, opened.values));
       const currentRef = referenceState();
       if (currentRef.enabled && currentRef.path) {
         void refreshVirtualRanges([REF_CHANNEL]);
@@ -637,3 +600,6 @@ export function ensureLoaded(path: string): Promise<void> {
     }
   })();
 }
+
+export { dataRevision, installWaveBackend };
+export type { OpenedWave, WaveBackend, WaveEngine };

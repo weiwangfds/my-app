@@ -7,6 +7,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::{LazyLock, Mutex};
 
 use nsh_core::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use crate::blocking;
 
 mod format;
 mod freq;
@@ -1113,6 +1115,106 @@ impl WaveFile {
             pos = stop;
         }
         Ok((lo, hi))
+    }
+
+    /// Opens a `.wfm` file synchronously for non-UI hosts such as the web server.
+    pub fn open_sync(path: String) -> Result<Self, String> {
+        let opened = open_wave(&path)?;
+        Ok(Self {
+            path,
+            file: Some(opened.file),
+            header: opened.header,
+            chunks: opened.chunks,
+            math: [None; MATH_CHANNELS],
+            reference: None,
+            reference_data: None,
+            time_cache: LruCache::new(TIME_CHUNK_CACHE),
+            value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+            tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+        })
+    }
+
+    /// Header metadata values for the web server (`rows`, `channels`, `span`,
+    /// `step`, `invalid`, and per-channel min/max pairs).
+    pub fn meta_sync(&self) -> Vec<f64> {
+        self.header.meta_vec()
+    }
+
+    /// Conversion helper for the web server; progress is tracked under `dest`.
+    pub fn convert_csv_sync(source: &str, dest: &str) -> Result<Vec<f64>, String> {
+        set_convert_progress(dest, 0.0);
+        let result = convert_csv_file(source, dest);
+        if result.is_ok() {
+            set_convert_progress(dest, 1.0);
+        }
+        result
+    }
+
+    /// Synchronous automatic measurements used by the web API.
+    pub fn stats_channels_sync(
+        &mut self,
+        channels: &[f64],
+        x0: f64,
+        x1: f64,
+    ) -> Result<Vec<f64>, String> {
+        self.stats_sync(channels, x0, x1)
+    }
+
+    /// Synchronous FFT spectrum used by the web API.
+    pub fn spectrum_sync(
+        &mut self,
+        channel: f64,
+        x0: f64,
+        x1: f64,
+        window: f64,
+    ) -> Result<Vec<f64>, String> {
+        if !channel.is_finite() || channel < 0.0 || !self.valid_channel(channel as usize) {
+            return Ok(Vec::new());
+        }
+        let (start, end) = self.analysis_range(x0, x1);
+        let window = if window.is_finite() {
+            window.round().clamp(0.0, 4.0) as u8
+        } else {
+            1
+        };
+        spectrum::compute(self, channel as usize, start, end, window)
+    }
+
+    /// Synchronous trigger search used by the web API.
+    pub fn trigger_search_sync(
+        &mut self,
+        conditions: &[f64],
+        logic: f64,
+        x0: f64,
+        x1: f64,
+    ) -> Result<Vec<f64>, String> {
+        let (start, end) = self.analysis_range(x0, x1);
+        let logic = if logic.is_finite() && logic.round() >= 1.0 {
+            1
+        } else {
+            0
+        };
+        search::trigger_search(self, conditions, logic, start, end)
+    }
+
+    /// Synchronous histogram used by the web API.
+    pub fn histogram_sync(
+        &mut self,
+        channel: f64,
+        x0: f64,
+        x1: f64,
+        bins: f64,
+    ) -> Result<Vec<f64>, String> {
+        if !channel.is_finite() || channel < 0.0 || !self.valid_channel(channel as usize) {
+            return Ok(Vec::new());
+        }
+        let (start, end) = self.analysis_range(x0, x1);
+        let bins = if bins.is_finite() {
+            bins.round().clamp(8.0, 256.0) as usize
+        } else {
+            64
+        };
+        measure::histogram_channel(self, channel as usize, start, end, bins)
     }
 }
 

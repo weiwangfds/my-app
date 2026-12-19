@@ -16,6 +16,9 @@
   "capabilities": {
     "homeDir": true,
     "picker": true,
+    "network": {
+      "hosts": ["*"]
+    },
     "fs": {
       "read": ["/"],
       "write": ["/"]

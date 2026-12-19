@@ -1,0 +1,90 @@
+name: Build Web Docker Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths:
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - ".dockerignore"
+      - "AppWeb.tsx"
+      - "nsh.json"
+      - "nsh.lock"
+      - "src/**"
+      - "locales/**"
+      - "ext/**"
+      - "server/**"
+      - ".github/workflows/web-docker.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/waveform-viewer-web
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            RUST_IMAGE=rust:1.98-bookworm
+            DEBIAN_IMAGE=debian:bookworm-slim
+            APT_MIRROR=deb.debian.org
+          tags: |
+            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export compressed Docker image package
+        run: |
+          set -euxo pipefail
+          docker pull "${IMAGE_NAME}:${GITHUB_SHA}"
+          docker save "${IMAGE_NAME}:${GITHUB_SHA}" | gzip -9 > waveform-viewer-web-image.tar.gz
+          sha256sum waveform-viewer-web-image.tar.gz > waveform-viewer-web-image.tar.gz.sha256
+          ls -lh waveform-viewer-web-image.tar.gz
+          cat waveform-viewer-web-image.tar.gz.sha256
+
+      - name: Upload Docker image package
+        uses: actions/upload-artifact@v4
+        with:
+          name: waveform-viewer-web-docker-image
+          path: |
+            waveform-viewer-web-image.tar.gz
+            waveform-viewer-web-image.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summary
+        run: |
+          {
+            echo "### Waveform Viewer Web image"
+            echo ""
+            echo "- Image: \`${IMAGE_NAME}:${GITHUB_SHA}\`"
+            echo "- Image archive artifact: \`waveform-viewer-web-docker-image\`"
+            echo "- Load locally: \`docker load -i waveform-viewer-web-image.tar.gz\`"
+          } >> "$GITHUB_STEP_SUMMARY"

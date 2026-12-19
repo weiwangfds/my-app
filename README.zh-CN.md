@@ -59,6 +59,49 @@
 - **Windows**：`.zip`（使用 Inno Setup 构建时附带 `-setup.exe` 安装包）
 - **Linux**：`.tar.gz`
 
+## Web 版本部署（Docker）
+
+提供浏览器版本：前端使用 NSH web（`AppWeb.tsx`），后端使用 Rust/Axum（`server/`），复用同一套 `.wfm` 波形引擎。
+
+```sh
+# 本地构建镜像
+docker build -t waveform-viewer-web .
+docker run --rm -p 8080:8080 -v waveform-data:/data waveform-viewer-web
+
+# 或使用 Compose
+docker compose up --build
+```
+
+本地 Docker Hub 较慢时，可通过构建参数指定镜像源：
+
+```sh
+docker build \
+  --build-arg RUST_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/rust:1.98-bookworm \
+  --build-arg DEBIAN_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/debian:bookworm-slim \
+  --build-arg APT_MIRROR=mirrors.huaweicloud.com \
+  --build-arg CARGO_MIRROR=sparse+https://rsproxy.cn/index/ \
+  -t waveform-viewer-web .
+```
+
+GitHub Actions 中始终使用官方 `rust:1.98-bookworm` 和 `debian:bookworm-slim` 镜像进行完整构建。
+
+浏览器访问 `http://localhost:8080`，上传 CSV 后可使用波形查看、自动测量、FFT、事件触发搜索、直方图、数学通道和参考波形等功能。数据和缓存保存在 `/data` 卷中。
+
+**Build Web Docker Image** 工作流（`.github/workflows/web-docker.yml`）会构建镜像、推送到 `ghcr.io/<owner>/waveform-viewer-web`，并上传压缩镜像包 `waveform-viewer-web-image.tar.gz` 作为 Actions artifact。下载后加载：
+
+```sh
+docker load -i waveform-viewer-web-image.tar.gz
+```
+
+也可以在本地构建静态前端并由后端服务：
+
+```sh
+rustup target add wasm32-unknown-unknown
+nsh package --target web AppWeb.tsx --out dist-web
+cargo run --release --manifest-path server/Cargo.toml
+# 环境变量：WEB_DIST_DIR=dist-web/waveform-viewer WAVEFORM_DATA_DIR=./data WAVEFORM_BIND=0.0.0.0:8080
+```
+
 ## 开发
 
 需要安装 [NSH](https://nsh.dev/docs/installation) 和 Rust 工具链（应用在 `ext/waveform-viewer-native` 中自带 Rust crate）。平台打包还需要参考 NSH 文档安装对应宿主工具。
@@ -75,13 +118,18 @@ Linux 的 GTK/WebKit 开发包和 Windows 构建工具请参考 [NSH 安装与�
 ### 项目结构
 
 ```text
-App.tsx                         应用入口
-src/                            TSX 模块（查看器、文件库、渲染、标注等）
+App.tsx                         桌面端应用入口
+AppWeb.tsx                      NSH web 应用入口
+src/                            TSX 模块（查看器、文件库、渲染、标注、web/native 后端适配）
+server/                         Rust/Axum web HTTP 后端
+Dockerfile                      多阶段 web 镜像（NSH 静态前端 + Rust 后端）
+docker-compose.yml              本地 web 容器编排
 locales/                        中英文翻译（rust-i18n 格式）
 ext/waveform-viewer-native/     Rust 原生模块（CSV 解析、.wfm 读取、金字塔查询）
 docs/screenshots/               README 截图与缩放/拖动演示 GIF
 nsh.json                        应用元数据与依赖
-.github/workflows/release.yml   跨平台构建与 GitHub Release 工作流
+.github/workflows/release.yml   桌面端跨平台构建与 GitHub Release 工作流
+.github/workflows/web-docker.yml web Docker 镜像构建与压缩包产物工作流
 ```
 
 ## 发布

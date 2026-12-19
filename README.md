@@ -59,6 +59,49 @@ Get the latest packaged builds from [GitHub Releases](https://github.com/weiwang
 - **Windows**: `.zip` (plus a `-setup.exe` installer when built with Inno Setup)
 - **Linux**: `.tar.gz`
 
+## Web deployment (Docker)
+
+A browser build is available with an NSH web frontend (`AppWeb.tsx`) and a Rust/Axum backend (`server/`) that reuses the same `.wfm` engine.
+
+```sh
+# Local image
+docker build -t waveform-viewer-web .
+docker run --rm -p 8080:8080 -v waveform-data:/data waveform-viewer-web
+
+# Or with Compose
+docker compose up --build
+```
+
+If Docker Hub is slow, the base images and mirrors are build arguments:
+
+```sh
+docker build \
+  --build-arg RUST_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/rust:1.98-bookworm \
+  --build-arg DEBIAN_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/debian:bookworm-slim \
+  --build-arg APT_MIRROR=mirrors.huaweicloud.com \
+  --build-arg CARGO_MIRROR=sparse+https://rsproxy.cn/index/ \
+  -t waveform-viewer-web .
+```
+
+GitHub Actions always builds with the official `rust:1.98-bookworm` and `debian:bookworm-slim` images.
+
+Open `http://localhost:8080`. Upload CSV captures in the browser, then use the same viewer, measurements, FFT, trigger search, histogram, math channels and reference waveform features. Data and caches are stored in the `/data` volume.
+
+The **Build Web Docker Image** workflow (`.github/workflows/web-docker.yml`) builds the image, pushes it to `ghcr.io/<owner>/waveform-viewer-web`, and uploads a compressed image package (`waveform-viewer-web-image.tar.gz`) as an Actions artifact. Load it with:
+
+```sh
+docker load -i waveform-viewer-web-image.tar.gz
+```
+
+The web server can also serve a locally built static bundle:
+
+```sh
+rustup target add wasm32-unknown-unknown
+nsh package --target web AppWeb.tsx --out dist-web
+cargo run --release --manifest-path server/Cargo.toml
+# env: WEB_DIST_DIR=dist-web/waveform-viewer WAVEFORM_DATA_DIR=./data WAVEFORM_BIND=0.0.0.0:8080
+```
+
 ## Development
 
 Requirements: [NSH](https://nsh.dev/docs/installation) and the Rust toolchain (the app includes a Rust crate in `ext/waveform-viewer-native`). Platform packaging also needs the host tools documented by NSH.
@@ -75,13 +118,18 @@ See the [NSH installation and packaging docs](https://nsh.dev/docs/installation)
 ### Project layout
 
 ```text
-App.tsx                         app entry
-src/                            TSX modules (viewer, library, rendering, annotations)
+App.tsx                         native desktop app entry
+AppWeb.tsx                      NSH web app entry
+src/                            TSX modules (viewer, library, rendering, annotations, web/native backends)
+server/                         Rust/Axum HTTP backend for the web build
+Dockerfile                      multi-stage web image (NSH static frontend + Rust backend)
+docker-compose.yml              local web container compose file
 locales/                        English and Simplified Chinese translations (rust-i18n format)
 ext/waveform-viewer-native/     Rust native module (CSV ingestion, .wfm reader, pyramid queries)
 docs/screenshots/               README screenshots and zoom/pan demo GIF
 nsh.json                        app metadata and dependencies
-.github/workflows/release.yml   cross-platform build and GitHub Release workflow
+.github/workflows/release.yml   cross-platform desktop build and GitHub Release workflow
+.github/workflows/web-docker.yml web Docker image build and artifact workflow
 ```
 
 ## Releases

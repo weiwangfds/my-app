@@ -6,7 +6,14 @@ use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 
-mod wave;
+/// The web runtime has no blocking worker pool. Native file code is not
+/// called on the web build, but the module still has to compile there.
+#[cfg(target_arch = "wasm32")]
+async fn blocking<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+    Ok(f())
+}
+
+pub mod wave;
 pub use wave::WaveFile;
 
 /// What the nshm exports to TSX, imported from `waveform-viewer-native`.

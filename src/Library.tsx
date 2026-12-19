@@ -59,6 +59,7 @@ function formatTime(ms: number): string {
 
 export interface WaveLibraryProps {
   storageDir: string;
+  hideStorage?: boolean;
   files: WaveformFile[];
   loading: boolean;
   error: string | null;
@@ -153,60 +154,62 @@ export function WaveLibrary(props: WaveLibraryProps) {
           </View>
         </View>
 
-        <View
-          class="bg-card border border-border"
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 11,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 10,
-            paddingBottom: 10,
-            borderRadius: 12,
-          }}
-        >
+        <If when={!props.hideStorage}>
           <View
-            class="bg-accent border border-border"
+            class="bg-card border border-border"
             style={{
-              width: 34,
-              height: 34,
-              borderRadius: 9,
+              flexDirection: "row",
               alignItems: "center",
-              justifyContent: "center",
+              gap: 11,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 10,
+              paddingBottom: 10,
+              borderRadius: 12,
             }}
           >
-            <Text class="text-accent-foreground" style={{ fontSize: 9, fontWeight: "700" }}>
-              DIR
-            </Text>
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-            <Text class="text-muted-foreground" style={{ fontSize: 10, fontWeight: "600" }}>
-              {t("library.storageLocation")}
-            </Text>
-            <Text
-              testID="storage-dir-label"
-              class="text-foreground"
-              style={{ fontSize: 12, fontWeight: "500", color: token("foreground") }}
+            <View
+              class="bg-accent border border-border"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 9,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
-              {props.storageDir}
-            </Text>
+              <Text class="text-accent-foreground" style={{ fontSize: 9, fontWeight: "700" }}>
+                DIR
+              </Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 10, fontWeight: "600" }}>
+                {t("library.storageLocation")}
+              </Text>
+              <Text
+                testID="storage-dir-label"
+                class="text-foreground"
+                style={{ fontSize: 12, fontWeight: "500", color: token("foreground") }}
+              >
+                {props.storageDir}
+              </Text>
+            </View>
+            <View
+              role="button"
+              testID="change-storage"
+              accessibilityLabel={t("library.changeStorageLabel")}
+              onPress={props.onChangeStorage}
+              class="bg-secondary border border-border"
+              style={{ ...secondaryButton, cursor: "pointer" }}
+              hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Text class="text-secondary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
+                {t("library.changeLocation")}
+              </Text>
+            </View>
           </View>
-          <View
-            role="button"
-            testID="change-storage"
-            accessibilityLabel={t("library.changeStorageLabel")}
-            onPress={props.onChangeStorage}
-            class="bg-secondary border border-border"
-            style={{ ...secondaryButton, cursor: "pointer" }}
-            hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-            activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-          >
-            <Text class="text-secondary-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
-              {t("library.changeLocation")}
-            </Text>
-          </View>
-        </View>
+        </If>
 
         <View
           class="bg-card border border-border"
