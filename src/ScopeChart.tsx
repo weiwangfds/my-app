@@ -215,13 +215,13 @@ export function ScopeChart(props: ScopeChartProps) {
     prefetchView(x0, x1, width, pixelRatio(), center);
   });
 
-  const jumpToEvent = (time: number, width: number) => {
+  const jumpToEvent = (time: number) => {
     const m = meta();
     if (!m || !(m.span > 0)) return;
     cancelViewAnimation();
-    const currentSpan = currentRange()[1] - currentRange()[0];
-    const target = width > 0 ? width * 20 : currentSpan / 4;
-    const span = Math.min(m.span, Math.max(m.step * 10, Math.min(currentSpan || m.span, target)));
+    // Jumping to a trigger point always opens the same readable window,
+    // independent of the current zoom, so repeated clicks do not zoom in step by step.
+    const span = Math.min(m.span, Math.max(m.step * 10, m.span * 0.1));
     props.view.set(clampView(time - span / 2, time + span / 2, m.span, m.step));
   };
 
@@ -917,7 +917,7 @@ export function ScopeChart(props: ScopeChartProps) {
 
   function onResizeGrant(laneIndex: number, e: GestureResponderEvent): boolean {
     const entries = laneEntries();
-    if (laneIndex < 0 || laneIndex >= entries.length - 1) return false;
+    if (laneIndex < 0 || laneIndex >= entries.length) return false;
     const unit = unitPx();
     if (!(unit > 0)) return false;
     const hs = props.heights();
@@ -1138,9 +1138,8 @@ export function ScopeChart(props: ScopeChartProps) {
           <Each of={laneEntries()} key={(entry) => entry.channels.join(",")}>
             {(entry, laneIndex) => {
               const idx = () => laneIndex();
-              const total = () => laneEntries().length;
               return (
-                <If when={idx() < total() - 1}>
+                <>
                   <View
                     testID={`lane-resize-${idx() + 1}`}
                     accessibilityLabel={t("scope.resizeLane")}
@@ -1365,7 +1364,10 @@ export function ScopeChart(props: ScopeChartProps) {
         visibleChannels={props.visibleChannels}
         theme={theme}
         container={chartSize}
-        onJump={(time) => jumpToEvent(time, 0)}
+        onJump={(time, channels) => {
+          triggerMarker.set({ time, channels });
+          jumpToEvent(time);
+        }}
         onOpenChange={props.onTriggerOpenChange}
       />
 

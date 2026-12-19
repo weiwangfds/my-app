@@ -479,6 +479,25 @@ test("channel lane height can be adjusted by dragging the lane boundary", async 
     expect(Math.abs((after[i]?.height ?? 0) - (before[i]?.height ?? 0)) <= 1).toBe(true);
     expect((after[i]?.y ?? 0) > (before[i]?.y ?? 0)).toBe(true);
   }
+
+  // Shrinking a lane leaves every other lane at its height too.
+  await app.drag("id:lane-resize-1", { x: 0, y: -40 });
+  const shrunk = Array.from({ length: 7 }, (_, index) => app.layout(`id:lane-label-${index + 1}`));
+  expect((shrunk[0]?.height ?? 0) < (after[0]?.height ?? 0)).toBe(true);
+  for (let i = 1; i < 7; i++) {
+    expect(Math.abs((shrunk[i]?.height ?? 0) - (after[i]?.height ?? 0)) <= 1).toBe(true);
+  }
+
+  // The last lane also resizes on its own without changing the others.
+  await app.scroll("id:lanes-viewport", 400);
+  const beforeLast = app.layout("id:lane-label-7");
+  await app.drag("id:lane-resize-7", { x: 0, y: 35 });
+  const afterLast = app.layout("id:lane-label-7");
+  expect((afterLast?.height ?? 0) > (beforeLast?.height ?? 0) + 15).toBe(true);
+  for (let i = 1; i < 7; i++) {
+    const beforeLane = app.layout(`id:lane-label-${i}`);
+    expect(Math.abs((beforeLane?.height ?? 0) - (shrunk[i - 1]?.height ?? 0)) <= 1).toBe(true);
+  }
   expect(app.shows("id:y-max-1")).toBe(true);
   expect(app.shows("id:y-max-2")).toBe(true);
 });
