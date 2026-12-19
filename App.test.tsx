@@ -1072,3 +1072,60 @@ test("offline FFT spectrum panel shows peaks, THD, window and channel switches",
   expect(app.shows("id:spectrum-panel")).toBe(false);
   expect(app.shows("id:auto-measure-panel")).toBe(true);
 });
+
+test("measurement and spectrum panels drag, resize, and pop out into new windows", async () => {
+  const app = await openScope();
+  await app.press("id:stats-toggle");
+  await app.waitFor("id:auto-measure-panel", { timeout: 20_000 });
+  const autoInitial = app.layout("id:auto-measure-panel");
+  expect(autoInitial).not.toBeNull();
+  if (!autoInitial) throw new Error("auto measure panel layout missing");
+
+  await app.drag("id:auto-measure-panel-drag", { x: -100, y: 50 });
+  const autoMoved = app.layout("id:auto-measure-panel");
+  expect(autoMoved).not.toBeNull();
+  if (!autoMoved) throw new Error("moved auto measure panel layout missing");
+  expect(autoMoved.x).toBeLessThan(autoInitial.x - 60);
+  expect(autoMoved.y).toBeGreaterThan(autoInitial.y + 25);
+
+  await app.drag("id:auto-measure-panel-resize", { x: 70, y: 50 });
+  const autoResized = app.layout("id:auto-measure-panel");
+  expect(autoResized).not.toBeNull();
+  if (!autoResized) throw new Error("resized auto measure panel layout missing");
+  expect(autoResized.width).toBeGreaterThan(autoMoved.width + 40);
+  expect(autoResized.height).toBeGreaterThan(autoMoved.height + 20);
+
+  await app.press("id:auto-measure-panel-popout");
+  await app.waitUntil(() => app.windowIds().includes("auto-measure-popout"), { timeout: 10_000 });
+  const autoPopout = app.window("auto-measure-popout");
+  expect(autoPopout.state()).not.toBeNull();
+  await autoPopout.pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("auto-measure-popout"), { timeout: 10_000 });
+
+  await app.press("id:spectrum-toggle");
+  await app.waitFor("id:spectrum-panel", { timeout: 20_000 });
+  const spectrumInitial = app.layout("id:spectrum-panel");
+  const canvasInitial = app.layout("id:spectrum-canvas");
+  expect(spectrumInitial).not.toBeNull();
+  expect(canvasInitial).not.toBeNull();
+  if (!spectrumInitial || !canvasInitial) throw new Error("spectrum panel layout missing");
+
+  await app.drag("id:spectrum-panel-drag", { x: -90, y: 40 });
+  await app.drag("id:spectrum-panel-resize", { x: 70, y: 50 });
+  const spectrumResized = app.layout("id:spectrum-panel");
+  const canvasResized = app.layout("id:spectrum-canvas");
+  expect(spectrumResized).not.toBeNull();
+  expect(canvasResized).not.toBeNull();
+  if (!spectrumResized || !canvasResized) throw new Error("resized spectrum panel layout missing");
+  expect(spectrumResized.x).toBeLessThan(spectrumInitial.x - 50);
+  expect(spectrumResized.width).toBeGreaterThan(spectrumInitial.width + 40);
+  expect(canvasResized.width).toBeGreaterThan(canvasInitial.width + 30);
+
+  await app.press("id:spectrum-panel-popout");
+  await app.waitUntil(() => app.windowIds().includes("spectrum-popout"), { timeout: 10_000 });
+  expect(app.window("spectrum-popout").state()).not.toBeNull();
+
+  await app.press("id:spectrum-toggle");
+  await app.waitUntil(() => !app.windowIds().includes("spectrum-popout"), { timeout: 10_000 });
+  expect(app.shows("id:spectrum-panel")).toBe(false);
+});

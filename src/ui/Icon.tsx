@@ -17,7 +17,8 @@ export type IconName =
   | "rename"
   | "tag"
   | "trash"
-  | "refresh";
+  | "refresh"
+  | "popout";
 
 export interface IconProps {
   name: IconName;
@@ -205,6 +206,19 @@ export function Icon(props: IconProps) {
             stroke();
             line(6.7, 6.2, 6.9, 11.5);
             line(9.3, 6.2, 9.1, 11.5);
+            break;
+          }
+          case "popout": {
+            cx.beginPath();
+            cx.moveTo(6.4, 3.2);
+            cx.lineTo(2.8, 3.2);
+            cx.lineTo(2.8, 13.2);
+            cx.lineTo(12.8, 13.2);
+            cx.lineTo(12.8, 9.6);
+            stroke();
+            line(7.8, 8.2, 13.6, 2.4);
+            line(9.4, 2.2, 13.8, 2.2);
+            line(13.8, 2.2, 13.8, 6.6);
             break;
           }
           case "refresh": {

@@ -1,8 +1,10 @@
-import { Scroll, Text, token, View, type Accessor } from "nsh";
+import { effect, Scroll, Text, token, View, type Accessor } from "nsh";
+import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
 import { CHANNELS, channelColor, formatFrequencyHz, formatTimeValue } from "./scopeData";
 import { defaultChannelName } from "./i18n";
+import { FloatingPanel, type FloatingPanelBounds } from "./FloatingPanel";
 
 export interface AutoMeasureRow {
   channel: number;
@@ -21,54 +23,80 @@ const formatVoltage = (value: number | undefined) =>
 const formatDuration = (value: number | undefined) =>
   Number.isFinite(value) ? formatTimeValue(value as number, value as number) : "—";
 
+const WINDOW_ID = "auto-measure-popout";
+
 export interface AutoMeasurePanelProps {
   open: Accessor<boolean>;
+  mode?: "overlay" | "window";
   stats: Accessor<AutoMeasureView | null>;
   channelNames: Accessor<string[]>;
   theme: Accessor<ChartTheme>;
+  container: Accessor<FloatingPanelBounds>;
 }
 
 export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
+  effect(() => {
+    if (props.mode === "window" || props.open()) return;
+    Window.get(WINDOW_ID)?.close();
+  });
+  effect(() => () => {
+    if (props.mode !== "window") Window.get(WINDOW_ID)?.close();
+  });
+
+  const openInWindow = () => {
+    try {
+      Window.open(
+        () => (
+          <AutoMeasurePanel
+            open={() => true}
+            mode="window"
+            stats={props.stats}
+            channelNames={props.channelNames}
+            theme={props.theme}
+            container={props.container}
+          />
+        ),
+        {
+          id: WINDOW_ID,
+          title: t("scope.autoMeasure"),
+          defaultSize: { width: 380, height: 520 },
+          minSize: { width: 260, height: 220 },
+          restoreBounds: true,
+        },
+      );
+    } catch {
+      // Separate windows need the desktop `windows` capability.
+    }
+  };
+
   return (
-    <If when={props.open()}>
-      <View
-        testID="auto-measure-panel"
-        class="bg-card border border-border shadow-lg"
-        style={{
-          position: "absolute",
-          right: 10,
-          top: 10,
-          width: 342,
-          maxHeight: 520,
-          flexDirection: "column",
-          gap: 6,
-          paddingLeft: 10,
-          paddingRight: 10,
-          paddingTop: 9,
-          paddingBottom: 9,
-          borderRadius: 10,
-          overflow: "hidden",
-          zIndex: 10,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text class="text-card-foreground" style={{ fontSize: 12, fontWeight: "700" }}>
-            {t("scope.autoMeasure")}
-          </Text>
-          <Text
-            testID="auto-measure-range"
-            class="text-muted-foreground"
-            style={{ fontSize: 10, color: token("muted-foreground") }}
-          >
-            {props.stats()?.rangeLabel ?? ""}
-          </Text>
-        </View>
-        {props.stats() === null || props.stats()?.loading ? (
+    <FloatingPanel
+      open={props.open}
+      mode={props.mode}
+      title={t("scope.autoMeasure")}
+      testID={props.mode === "window" ? "auto-measure-window" : "auto-measure-panel"}
+      container={props.container}
+      defaultWidth={342}
+      defaultHeight={500}
+      minWidth={250}
+      minHeight={200}
+      headerExtra={() => (
+        <Text
+          testID="auto-measure-range"
+          class="text-muted-foreground"
+          style={{ fontSize: 10, color: token("muted-foreground") }}
+        >
+          {props.stats()?.rangeLabel ?? ""}
+        </Text>
+      )}
+      onPopout={props.mode === "window" ? undefined : openInWindow}
+      content={() =>
+        props.stats() === null || props.stats()?.loading ? (
           <Text testID="auto-measure-loading" class="text-muted-foreground" style={{ fontSize: 11 }}>
             {t("scope.calculating")}
           </Text>
         ) : (
-          <Scroll style={{ maxHeight: 430 }}>
+          <Scroll style={{ flex: 1 }}>
             <View style={{ flexDirection: "column", gap: 6 }}>
               <Each of={props.stats()?.rows ?? []} key={(row) => row.channel}>
                 {(row) => {
@@ -161,8 +189,8 @@ export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
               </Each>
             </View>
           </Scroll>
-        )}
-      </View>
-    </If>
+        )
+      }
+    />
   );
 }

@@ -567,6 +567,15 @@ scope.spectrumPeak:
 scope.spectrumWindow:
   en: "Window"
   zh-CN: "窗函数"
+scope.panelDrag:
+  en: "Drag panel"
+  zh-CN: "拖动面板"
+scope.panelResize:
+  en: "Resize panel"
+  zh-CN: "调整面板大小"
+scope.popout:
+  en: "Open in new window"
+  zh-CN: "在新窗口打开"
 scope.annotations:
   en: "Annotations"
   zh-CN: "标注"

@@ -114,6 +114,7 @@ export function ScopeChart(props: ScopeChartProps) {
   const laneAnim = signal<{ progress: number; from: Record<string, { top: number; height: number }> } | null>(null);
   let laneAnimFrame: number | undefined;
   const displayRange = signal<[number, number] | null>(null);
+  const chartSize = signal({ width: 0, height: 0 });
   const interactive = signal(false);
   let interactiveTimer: number | undefined;
   const markInteractive = () => {
@@ -931,6 +932,9 @@ export function ScopeChart(props: ScopeChartProps) {
   return (
     <View
       testID="scope-chart"
+      onLayout={(e) => {
+        chartSize.set({ width: e.bounds.size.width, height: e.bounds.size.height });
+      }}
       style={{
         flex: 1,
         flexDirection: "column",
@@ -1291,6 +1295,7 @@ export function ScopeChart(props: ScopeChartProps) {
         stats={statsView}
         channelNames={props.channelNames}
         theme={theme}
+        container={chartSize}
       />
 
       <SpectrumPanel
@@ -1298,6 +1303,7 @@ export function ScopeChart(props: ScopeChartProps) {
         range={rangeView}
         visibleChannels={props.visibleChannels}
         theme={theme}
+        container={chartSize}
       />
 
       <If when={props.annotationsOpen()}>
