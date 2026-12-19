@@ -360,6 +360,12 @@ viewer.hideStats:
 viewer.showStats:
   en: "Show auto measurements"
   zh-CN: "显示自动测量"
+viewer.hideSpectrum:
+  en: "Hide FFT spectrum"
+  zh-CN: "隐藏 FFT 频谱"
+viewer.showSpectrum:
+  en: "Show FFT spectrum"
+  zh-CN: "显示 FFT 频谱"
 viewer.autoMeasure:
   en: "Auto measurements"
   zh-CN: "自动测量"
@@ -552,6 +558,15 @@ scope.autoMeasure:
 scope.calculating:
   en: "Calculating statistics for the current view…"
   zh-CN: "正在计算当前视图统计…"
+scope.spectrum:
+  en: "FFT Spectrum"
+  zh-CN: "FFT 频谱"
+scope.spectrumPeak:
+  en: "Peak"
+  zh-CN: "峰值"
+scope.spectrumWindow:
+  en: "Window"
+  zh-CN: "窗函数"
 scope.annotations:
   en: "Annotations"
   zh-CN: "标注"

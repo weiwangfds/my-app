@@ -11,6 +11,7 @@ export type IconName =
   | "auto"
   | "box"
   | "measure"
+  | "spectrum"
   | "reset"
   | "back"
   | "rename"
@@ -135,6 +136,15 @@ export function Icon(props: IconProps) {
             line(4.7, 4.4, 4.7, 7.4);
             line(7.4, 4.4, 7.4, 6.4);
             line(10.1, 4.4, 10.1, 7.4);
+            break;
+          }
+          case "spectrum": {
+            line(2.2, 13.3, 13.8, 13.3);
+            line(3.4, 13.1, 3.4, 8.6);
+            line(5.9, 13.1, 5.9, 4.8);
+            line(8.4, 13.1, 8.4, 9.8);
+            line(10.9, 13.1, 10.9, 6.6);
+            line(13.1, 13.1, 13.1, 11.2);
             break;
           }
           case "reset": {

@@ -82,6 +82,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const autoRange = signal(false);
   const boxZoom = signal(false);
   const statsOpen = signal(false);
+  const spectrumOpen = signal(false);
   const mergeMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const renameMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
   const annotationMotion = createMotion({ initial: { opacity: 0, translateY: -8 } });
@@ -503,6 +504,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 const next = !statsOpen();
                 statsOpen.set(next);
                 if (next) {
+                  spectrumOpen.set(false);
                   annotationsOpen.set(false);
                   annotationTool.set(null);
                 }
@@ -523,6 +525,38 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
             >
               <Icon name="measure" size={15} color={statsOpen() ? "inverse" : "foreground"} />
+            </View>
+            <View
+              role="button"
+              testID="spectrum-toggle"
+              accessibilityLabel={spectrumOpen() ? t("viewer.hideSpectrum") : t("viewer.showSpectrum")}
+              accessibilityState={{ selected: spectrumOpen() }}
+              tooltip={<Hint label={spectrumOpen() ? t("viewer.hideSpectrum") : t("viewer.showSpectrum")} />}
+              onPress={() => {
+                const next = !spectrumOpen();
+                spectrumOpen.set(next);
+                if (next) {
+                  statsOpen.set(false);
+                  annotationsOpen.set(false);
+                  annotationTool.set(null);
+                }
+              }}
+              style={{
+                ...iconButtonStyle,
+                cursor: "pointer",
+                transitionProperty: "all",
+                transitionDuration: 140,
+                transitionTimingFunction: "ease-out",
+                borderWidth: 1,
+                borderColor: spectrumOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
+                backgroundColor: spectrumOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
+              }}
+              hoverStyle={{
+                backgroundColor: spectrumOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
+              }}
+              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
+            >
+              <Icon name="spectrum" size={15} color={spectrumOpen() ? "inverse" : "foreground"} />
             </View>
             <View
               role="button"
@@ -953,6 +987,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             annotationTool={annotationTool}
             boxZoom={boxZoom}
             showStats={statsOpen}
+            showSpectrum={spectrumOpen}
           />
         </If>
       </View>

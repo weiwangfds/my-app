@@ -154,3 +154,199 @@ static TEST_TMP: AtomicU64 = AtomicU64::new(1);
     }
 
 
+
+    fn write_function_csv(
+        path: &Path,
+        rows: usize,
+        dt_seconds: f64,
+        sample: impl Fn(usize) -> [f64; CHANNELS],
+    ) {
+        let mut text = String::with_capacity(rows * 96);
+        for i in 0..rows {
+            let t = i as f64 * dt_seconds;
+            text.push_str(&format!("{t:.12E}"));
+            for value in sample(i) {
+                text.push_str(&format!(", {value:.7E}"));
+            }
+            text.push('\n');
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    fn open_test_wave(wfm: &Path) -> WaveFile {
+        let opened = open_wave(wfm.to_string_lossy().as_ref()).unwrap();
+        WaveFile {
+            path: wfm.to_string_lossy().into_owned(),
+            file: Some(opened.file),
+            header: opened.header,
+            chunks: opened.chunks,
+            time_cache: LruCache::new(TIME_CHUNK_CACHE),
+            value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+            tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+        }
+    }
+
+    #[test]
+    fn extended_measurements_square_sine_and_flat() {
+        let csv = temp_file("measure-square.csv");
+        let wfm = temp_file("measure-square.wfm");
+        write_function_csv(&csv, 2000, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = if i % 100 < 50 { 1.0 } else { 0.0 };
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let values = wave.stats_sync(&[0.0], 0.0, 1e9).unwrap();
+        assert_eq!(values.len(), 20);
+        assert!((values[0] - 0.0).abs() < 1e-5, "vmin {}", values[0]);
+        assert!((values[1] - 1.0).abs() < 1e-5, "vmax {}", values[1]);
+        assert!((values[2] - 1.0).abs() < 1e-5, "vpp {}", values[2]);
+        assert!((values[3] - 0.5).abs() < 1e-5, "mean {}", values[3]);
+        assert!((values[4] - 0.5f64.sqrt()).abs() < 1e-4, "rms {}", values[4]);
+        assert!((values[5] - 10_000.0).abs() < 1.0, "freq {}", values[5]);
+        assert!((values[6] - 50.0).abs() < 1e-3, "duty {}", values[6]);
+        assert!((values[7] - 0.5).abs() < 1e-4, "ac rms {}", values[7]);
+        assert!((values[8] - 1.0).abs() < 1e-5, "vtop {}", values[8]);
+        assert!((values[9] - 0.0).abs() < 1e-5, "vbase {}", values[9]);
+        assert!((values[10] - 1.0).abs() < 1e-5, "vamp {}", values[10]);
+        assert!((values[11] - 100.0).abs() < 1e-2, "period {}", values[11]);
+        assert!((values[12] - 0.8).abs() < 1e-3, "rise {}", values[12]);
+        assert!((values[13] - 0.8).abs() < 1e-3, "fall {}", values[13]);
+        assert!((values[14] - 50.0).abs() < 1e-2, "pos width {}", values[14]);
+        assert!((values[15] - 50.0).abs() < 1e-2, "neg width {}", values[15]);
+        assert!(values[16].abs() < 1e-3, "overshoot {}", values[16]);
+        assert!(values[17].abs() < 1e-3, "preshoot {}", values[17]);
+        assert_eq!(values[19] as u64, 20, "falling edges");
+        assert!(
+            (values[18] as u64 as i64 - 19).abs() <= 1,
+            "rising edges {}",
+            values[18]
+        );
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+
+        let csv = temp_file("measure-sine.csv");
+        let wfm = temp_file("measure-sine.wfm");
+        write_function_csv(&csv, 2000, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = (std::f64::consts::TAU * i as f64 / 100.0).sin();
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let values = wave.stats_sync(&[0.0], 0.0, 1e9).unwrap();
+        assert!((values[2] - 2.0).abs() < 1e-4, "sine vpp {}", values[2]);
+        assert!(values[3].abs() < 1e-3, "sine mean {}", values[3]);
+        assert!(
+            (values[4] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3,
+            "sine rms {}",
+            values[4]
+        );
+        assert!(values[7] > 0.7 && values[7] < 0.71, "sine ac rms {}", values[7]);
+        assert!((values[5] - 10_000.0).abs() < 1.0, "sine freq {}", values[5]);
+        assert!(
+            values[12].is_finite() && values[12] > 20.0 && values[12] < 40.0,
+            "sine rise {}",
+            values[12]
+        );
+        assert!(
+            values[13].is_finite() && values[13] > 20.0 && values[13] < 40.0,
+            "sine fall {}",
+            values[13]
+        );
+        assert!(values[18] >= 19.0 && values[19] >= 19.0, "sine edges {} {}", values[18], values[19]);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+
+        let csv = temp_file("measure-flat.csv");
+        let wfm = temp_file("measure-flat.wfm");
+        write_function_csv(&csv, 500, 1e-6, |_| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = 0.5;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let values = wave.stats_sync(&[0.0], 0.0, 1e9).unwrap();
+        assert!(values[2].abs() < 1e-6, "flat vpp {}", values[2]);
+        assert!(values[5].is_nan(), "flat freq {}", values[5]);
+        assert!(values[6].is_nan(), "flat duty {}", values[6]);
+        assert!(values[12].is_nan(), "flat rise {}", values[12]);
+        assert!(values[7].abs() < 1e-5, "flat ac rms {}", values[7]);
+        assert_eq!(values[18], 0.0);
+        assert_eq!(values[19], 0.0);
+        let mut invalid = wave.stats_sync(&[99.0], 0.0, 1e9).unwrap();
+        assert_eq!(invalid.len(), 20);
+        assert!(invalid.iter().all(|value| value.is_nan()));
+        invalid.clear();
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
+    fn measurements_span_multiple_chunks() {
+        let csv = temp_file("measure-chunks.csv");
+        let wfm = temp_file("measure-chunks.wfm");
+        let rows = 70_000usize;
+        write_function_csv(&csv, rows, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = if i % 100 < 50 { 1.0 } else { 0.0 };
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        assert_eq!(wave.chunks.len(), 2);
+        let values = wave.stats_sync(&[0.0], 0.0, 1e9).unwrap();
+        assert!((values[2] - 1.0).abs() < 1e-5);
+        assert!((values[5] - 10_000.0).abs() < 1.0, "freq {}", values[5]);
+        assert_eq!(values[19] as u64, rows as u64 / 100);
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }
+
+    #[test]
+    fn offline_fft_finds_sine_peak_with_windows() {
+        let csv = temp_file("fft-sine.csv");
+        let wfm = temp_file("fft-sine.wfm");
+        let rows = 4096usize;
+        let bin_hz = 1_000_000.0 / rows as f64;
+        let tone = 40.0 * bin_hz;
+        write_function_csv(&csv, rows, 1e-6, |i| {
+            let mut values = [0.0; CHANNELS];
+            values[0] = (std::f64::consts::TAU * tone * i as f64 / 1_000_000.0).sin();
+            values[1] = values[0] + 3.0;
+            values
+        });
+        convert_csv_file(csv.to_string_lossy().as_ref(), wfm.to_string_lossy().as_ref()).unwrap();
+        let mut wave = open_test_wave(&wfm);
+        let (start, end) = (0usize, rows);
+        for window in 0..=4u8 {
+            let result = super::spectrum::compute(&mut wave, 0, start, end, window).unwrap();
+            assert_eq!(result.len(), 4 + rows / 2 + 1, "window {window}");
+            assert!((result[0] - bin_hz).abs() < 1e-6, "bin_hz {}", result[0]);
+            assert!(
+                (result[2] - tone).abs() < bin_hz * 0.5,
+                "window {window} fundamental {} vs {}",
+                result[2],
+                tone
+            );
+            assert!(
+                (result[3] + 3.0103).abs() < 0.35,
+                "window {window} fundamental dBV {}",
+                result[3]
+            );
+            assert!(
+                result[1].is_finite() && result[1] < 2.0,
+                "window {window} THD {}",
+                result[1]
+            );
+        }
+        // DC is removed before windowing: offset channel has a tiny DC bin.
+        let offset = super::spectrum::compute(&mut wave, 1, start, end, 1).unwrap();
+        assert!(offset[4] < -60.0, "DC bin dBV {}", offset[4]);
+        assert!((offset[3] + 3.0103).abs() < 0.35, "offset fundamental dBV {}", offset[3]);
+        assert!(super::spectrum::compute(&mut wave, 0, 0, 1, 1).unwrap().is_empty());
+        let _ = fs::remove_file(csv);
+        let _ = fs::remove_file(wfm);
+    }

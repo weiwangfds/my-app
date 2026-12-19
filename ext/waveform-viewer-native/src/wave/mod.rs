@@ -10,6 +10,8 @@ use nsh_core::prelude::*;
 
 mod format;
 mod ingest;
+mod measure;
+mod spectrum;
 mod trace;
 #[cfg(test)]
 mod tests;
@@ -498,137 +500,10 @@ impl WaveFile {
             .collect())
     }
 
-    fn stats_large_channel(
-        &mut self,
-        channel: usize,
-        start: usize,
-        end: usize,
-    ) -> Result<[f64; 7], String> {
-        let total = end.saturating_sub(start);
-        if total == 0 {
-            return Ok([f64::NAN; 7]);
-        }
-        let (lo, hi) = self.minmax_index_range(channel, start, end)?;
-        if !lo.is_finite() || !hi.is_finite() {
-            return Ok([f64::NAN; 7]);
-        }
-        let spread = hi - lo;
-        let threshold = (lo + hi) / 2.0;
-        let chunk_rows = self.header.chunk_rows as usize;
-        if chunk_rows == 0 || self.chunks.is_empty() {
-            return Ok([f64::NAN; 7]);
-        }
-        let window_len = STATS_WINDOW_SAMPLES.min(total);
-        let slots = STATS_WINDOWS.max(1);
-        let denom = (slots - 1).max(1) as u64;
-        let mut sum = 0.0f64;
-        let mut sumsq = 0.0f64;
-        let mut finite_count = 0u64;
-        let mut above = 0u64;
-        let mut period_total = 0.0f64;
-        let mut period_count = 0u64;
-        for w in 0..slots {
-            let offset = if total > window_len {
-                (((total - window_len) as u64 * w as u64) / denom) as usize
-            } else {
-                0
-            };
-            let win_start = start + offset;
-            let win_end = (win_start + window_len).min(end);
-            let mut pos = win_start;
-            let mut previous_valid = false;
-            let mut previous_time = 0.0f64;
-            let mut previous_value = 0.0f64;
-            let mut previous_crossing: Option<f64> = None;
-            while pos < win_end {
-                let ci = pos / chunk_rows;
-                let local_start = pos - ci * chunk_rows;
-                let chunk = *self
-                    .chunks
-                    .get(ci)
-                    .ok_or_else(|| "数据块索引越界".to_owned())?;
-                let stop = win_end.min((ci + 1) * chunk_rows);
-                let count = stop - pos;
-                let local_end = local_start + count;
-                if local_end > chunk.rows as usize {
-                    break;
-                }
-                let values = self.channel_values(ci, channel, local_start, local_end)?;
-                let times = self.time_values(ci, local_start, local_end)?;
-                for (offset_in, value) in values.iter().enumerate() {
-                    let time = times
-                        .get(offset_in)
-                        .copied()
-                        .unwrap_or(f64::NAN);
-                    if !value.is_finite() || !time.is_finite() {
-                        previous_valid = false;
-                        previous_crossing = None;
-                        continue;
-                    }
-                    let v = f64::from(*value);
-                    sum += v;
-                    sumsq += v * v;
-                    finite_count += 1;
-                    if v > threshold {
-                        above += 1;
-                    }
-                    if previous_valid && previous_value <= threshold && v > threshold {
-                        let delta = v - previous_value;
-                        let frac = if delta.abs() > 1e-12 {
-                            ((threshold - previous_value) / delta).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let crossing = previous_time + (time - previous_time) * frac;
-                        if let Some(previous) = previous_crossing {
-                            let dt = crossing - previous;
-                            if dt > 0.0 {
-                                period_total += dt;
-                                period_count += 1;
-                            }
-                        }
-                        previous_crossing = Some(crossing);
-                    }
-                    previous_valid = true;
-                    previous_time = time;
-                    previous_value = v;
-                }
-                pos = stop;
-            }
-        }
-        if finite_count == 0 {
-            return Ok([f64::NAN; 7]);
-        }
-        let mean = sum / finite_count as f64;
-        let rms = (sumsq / finite_count as f64).sqrt();
-        let period = if period_count > 0 {
-            period_total / period_count as f64
-        } else {
-            f64::NAN
-        };
-        let frequency = if period.is_finite() && period > 0.0 {
-            1_000_000.0 / period
-        } else {
-            f64::NAN
-        };
-        let duty = if spread > 1e-12 {
-            above as f64 / finite_count as f64 * 100.0
-        } else {
-            f64::NAN
-        };
-        Ok([lo, hi, spread, mean, rms, frequency, duty])
-    }
-
-    fn stats_sync(
-        &mut self,
-        channels: &[f64],
-        x0: f64,
-        x1: f64,
-    ) -> Result<Vec<f64>, String> {
+    fn analysis_range(&mut self, x0: f64, x1: f64) -> (usize, usize) {
         let n = self.header.rows as usize;
-        let chunk_rows = self.header.chunk_rows as usize;
-        if n == 0 || chunk_rows == 0 {
-            return Ok(vec![f64::NAN; channels.len() * 7]);
+        if n == 0 {
+            return (0, 0);
         }
         let mut start = if x0.is_finite() {
             self.bound_index(x0, false).unwrap_or(0)
@@ -646,130 +521,27 @@ impl WaveFile {
             start = 0;
             end = n;
         }
-        let mut out = Vec::with_capacity(channels.len() * 7);
+        (start, end)
+    }
+
+    fn stats_sync(
+        &mut self,
+        channels: &[f64],
+        x0: f64,
+        x1: f64,
+    ) -> Result<Vec<f64>, String> {
+        let (start, end) = self.analysis_range(x0, x1);
+        let mut out = Vec::with_capacity(channels.len() * measure::MEASURE_FIELDS);
         for &channel_f in channels {
             if !channel_f.is_finite() || channel_f < 0.0 || channel_f as usize >= CHANNELS {
-                out.extend_from_slice(&[f64::NAN; 7]);
+                for _ in 0..measure::MEASURE_FIELDS {
+                    out.push(f64::NAN);
+                }
                 continue;
             }
             let channel = channel_f as usize;
-            if end.saturating_sub(start) > STATS_SAMPLE_LIMIT {
-                out.extend_from_slice(&self.stats_large_channel(channel, start, end)?);
-                continue;
-            }
-            let first_chunk = start / chunk_rows;
-            let last_chunk = (end - 1) / chunk_rows;
-            let mut lo = f64::INFINITY;
-            let mut hi = f64::NEG_INFINITY;
-            let mut sum = 0.0f64;
-            let mut sumsq = 0.0f64;
-            let mut finite_count = 0u64;
-            for ci in first_chunk..=last_chunk {
-                let chunk = *self
-                    .chunks
-                    .get(ci)
-                    .ok_or_else(|| "数据块索引越界".to_owned())?;
-                let chunk_start = ci * chunk_rows;
-                let local_start = start.max(chunk_start) - chunk_start;
-                let local_end = end.min(chunk_start + chunk.rows as usize) - chunk_start;
-                for value in self.channel_values(ci, channel, local_start, local_end)? {
-                    if !value.is_finite() {
-                        continue;
-                    }
-                    let v = f64::from(value);
-                    if v < lo {
-                        lo = v;
-                    }
-                    if v > hi {
-                        hi = v;
-                    }
-                    sum += v;
-                    sumsq += v * v;
-                    finite_count += 1;
-                }
-            }
-            if finite_count == 0 {
-                out.extend_from_slice(&[f64::NAN; 7]);
-                continue;
-            }
-            let mean = sum / finite_count as f64;
-            let rms = (sumsq / finite_count as f64).sqrt();
-            let threshold = (lo + hi) / 2.0;
-            let spread = hi - lo;
-            let mut above = 0u64;
-            let mut previous_valid = false;
-            let mut previous_time = 0.0f64;
-            let mut previous_value = 0.0f64;
-            let mut crossings: Vec<f64> = Vec::new();
-            for ci in first_chunk..=last_chunk {
-                let chunk = *self
-                    .chunks
-                    .get(ci)
-                    .ok_or_else(|| "数据块索引越界".to_owned())?;
-                let chunk_start = ci * chunk_rows;
-                let local_start = start.max(chunk_start) - chunk_start;
-                let local_end = end.min(chunk_start + chunk.rows as usize) - chunk_start;
-                if local_end <= local_start {
-                    continue;
-                }
-                let values = self.channel_values(ci, channel, local_start, local_end)?;
-                self.ensure_time_chunk(ci)?;
-                let Some(times) = self.time_cache.find(&ci) else {
-                    continue;
-                };
-                for (offset, value) in values.iter().enumerate() {
-                    let time = times
-                        .get(local_start + offset)
-                        .copied()
-                        .unwrap_or(f64::NAN);
-                    if !value.is_finite() || !time.is_finite() {
-                        previous_valid = false;
-                        continue;
-                    }
-                    let v = f64::from(*value);
-                    if v > threshold {
-                        above += 1;
-                    }
-                    if previous_valid && previous_value <= threshold && v > threshold {
-                        let delta = v - previous_value;
-                        let frac = if delta.abs() > 1e-12 {
-                            ((threshold - previous_value) / delta).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        crossings.push(previous_time + (time - previous_time) * frac);
-                    }
-                    previous_valid = true;
-                    previous_time = time;
-                    previous_value = v;
-                }
-            }
-            let mut period = f64::NAN;
-            if crossings.len() >= 2 {
-                let mut total = 0.0f64;
-                let mut count = 0u64;
-                for pair in crossings.windows(2) {
-                    let dt = pair[1] - pair[0];
-                    if dt > 0.0 {
-                        total += dt;
-                        count += 1;
-                    }
-                }
-                if count > 0 {
-                    period = total / count as f64;
-                }
-            }
-            let frequency = if period.is_finite() && period > 0.0 {
-                1_000_000.0 / period
-            } else {
-                f64::NAN
-            };
-            let duty = if spread > 1e-12 {
-                above as f64 / finite_count as f64 * 100.0
-            } else {
-                f64::NAN
-            };
-            out.extend_from_slice(&[lo, hi, spread, mean, rms, frequency, duty]);
+            let values = measure::measure_channel(self, channel, start, end)?;
+            out.extend_from_slice(&values);
         }
         Ok(out)
     }
@@ -904,7 +676,11 @@ impl WaveFile {
             .collect()
     }
 
-    /// Automatic statistics per channel over `[x0, x1]`: min, max, Vpp, mean, RMS, frequency (Hz), duty (%).
+    /// Automatic measurements per channel over `[x0, x1]`, flattened as 20
+    /// values per channel: min, max, Vpp, mean, RMS, frequency (Hz), duty (%),
+    /// AC RMS, Vtop, Vbase, Vamp, period (µs), rise time (µs), fall time (µs),
+    /// positive pulse width (µs), negative pulse width (µs), overshoot (%),
+    /// preshoot (%), rising edges, falling edges.
     pub async fn stats(
         this: Instance<Self>,
         channels: Vec<f64>,
@@ -933,6 +709,55 @@ impl WaveFile {
                 tile_cache: LruCache::new(BUCKET_TILE_CACHE),
             };
             wave.stats_sync(&channels, x0, x1)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// One-sided FFT spectrum for `channel` over `[x0, x1]`.
+    ///
+    /// `window`: 0 rectangular, 1 Hann, 2 Hamming, 3 Blackman-Harris,
+    /// 4 flat-top. Returns `[bin_hz, thd_percent, fundamental_hz,
+    /// fundamental_dbv, ...dBV_bins]`, or an empty array when the range or
+    /// sample interval cannot produce a spectrum.
+    pub async fn spectrum(
+        this: Instance<Self>,
+        channel: f64,
+        x0: f64,
+        x1: f64,
+        window: f64,
+    ) -> Result<Vec<f64>, String> {
+        let path = this.with(|wave| {
+            if wave.ready() {
+                Some(wave.path.clone())
+            } else {
+                None
+            }
+        });
+        let Some(path) = path else {
+            return Ok(Vec::new());
+        };
+        blocking(move || -> Result<Vec<f64>, String> {
+            let opened = open_wave(&path)?;
+            let mut wave = WaveFile {
+                path,
+                file: Some(opened.file),
+                header: opened.header,
+                chunks: opened.chunks,
+                time_cache: LruCache::new(TIME_CHUNK_CACHE),
+                value_cache: ValueChunkCache::new(VALUE_CACHE_BUDGET_BYTES),
+                tile_cache: LruCache::new(BUCKET_TILE_CACHE),
+            };
+            if !channel.is_finite() || channel < 0.0 || channel as usize >= CHANNELS {
+                return Ok(Vec::new());
+            }
+            let (start, end) = wave.analysis_range(x0, x1);
+            let window = if window.is_finite() {
+                window.round().clamp(0.0, 4.0) as u8
+            } else {
+                1
+            };
+            spectrum::compute(&mut wave, channel as usize, start, end, window)
         })
         .await
         .map_err(|error| error.to_string())?

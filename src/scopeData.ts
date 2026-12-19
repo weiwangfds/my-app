@@ -171,9 +171,24 @@ export async function computeChannelStats(channels: number[], x0: number, x1: nu
   if (!wave || !channels.length) return [];
   try {
     const flat = await wave.stats(channels, x0, x1);
-    return channels.map((_, index) => flat.slice(index * 7, index * 7 + 7));
+    return channels.map((_, index) => flat.slice(index * 20, index * 20 + 20));
   } catch {
-    return channels.map(() => [NaN, NaN, NaN, NaN, NaN, NaN, NaN]);
+    return channels.map(() => Array.from({ length: 20 }, () => NaN));
+  }
+}
+
+export async function computeChannelSpectrum(
+  channel: number,
+  x0: number,
+  x1: number,
+  window: number,
+): Promise<number[]> {
+  const wave = activeWave;
+  if (!wave || !Number.isInteger(channel) || channel < 0 || channel >= MAX_CHANNELS) return [];
+  try {
+    return await wave.spectrum(channel, x0, x1, window);
+  } catch {
+    return [];
   }
 }
 

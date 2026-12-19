@@ -1,7 +1,7 @@
 import { Scroll, Text, token, View, type Accessor } from "nsh";
 import { t } from "nsh/i18n";
 import { isDark, type ChartTheme } from "nsh-o11y";
-import { CHANNELS, channelColor, formatFrequencyHz } from "./scopeData";
+import { CHANNELS, channelColor, formatFrequencyHz, formatTimeValue } from "./scopeData";
 import { defaultChannelName } from "./i18n";
 
 export interface AutoMeasureRow {
@@ -17,6 +17,9 @@ export interface AutoMeasureView {
 
 const formatVoltage = (value: number | undefined) =>
   Number.isFinite(value) ? (value as number).toFixed(3) : "—";
+
+const formatDuration = (value: number | undefined) =>
+  Number.isFinite(value) ? formatTimeValue(value as number, value as number) : "—";
 
 export interface AutoMeasurePanelProps {
   open: Accessor<boolean>;
@@ -35,8 +38,8 @@ export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
           position: "absolute",
           right: 10,
           top: 10,
-          width: 318,
-          maxHeight: 420,
+          width: 342,
+          maxHeight: 520,
           flexDirection: "column",
           gap: 6,
           paddingLeft: 10,
@@ -65,7 +68,7 @@ export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
             {t("scope.calculating")}
           </Text>
         ) : (
-          <Scroll style={{ maxHeight: 330 }}>
+          <Scroll style={{ maxHeight: 430 }}>
             <View style={{ flexDirection: "column", gap: 6 }}>
               <Each of={props.stats()?.rows ?? []} key={(row) => row.channel}>
                 {(row) => {
@@ -106,15 +109,51 @@ export function AutoMeasurePanel(props: AutoMeasurePanelProps) {
                         class="text-foreground"
                         style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
                       >
-                        {`Mean ${formatVoltage(values[3])} · RMS ${formatVoltage(values[4])}`}
+                        {`Freq ${formatFrequencyHz(values[5] ?? NaN)} · Duty ${
+                          Number.isFinite(values[6]) ? `${(values[6] as number).toFixed(1)}%` : "—"
+                        }`}
                       </Text>
                       <Text
                         class="text-foreground"
                         style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
                       >
-                        {`Freq ${formatFrequencyHz(values[5] ?? NaN)} · Duty ${
-                          Number.isFinite(values[6]) ? `${(values[6] as number).toFixed(1)}%` : "—"
+                        {`Mean ${formatVoltage(values[3])} · RMS ${formatVoltage(values[4])} · AC RMS ${formatVoltage(values[7])}`}
+                      </Text>
+                      <Text
+                        class="text-foreground"
+                        style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
+                      >
+                        {`Period ${formatDuration(values[11])} · Rise ${formatDuration(values[12])} · Fall ${formatDuration(values[13])}`}
+                      </Text>
+                      <Text
+                        class="text-foreground"
+                        style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
+                      >
+                        {`Pulse+ ${formatDuration(values[14])} · Pulse− ${formatDuration(values[15])}`}
+                      </Text>
+                      <Text
+                        class="text-foreground"
+                        style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
+                      >
+                        {`Top ${formatVoltage(values[8])} · Base ${formatVoltage(values[9])} · Vamp ${formatVoltage(values[10])}`}
+                      </Text>
+                      <Text
+                        class="text-foreground"
+                        style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
+                      >
+                        {`Overshoot ${
+                          Number.isFinite(values[16]) ? `${(values[16] as number).toFixed(2)}%` : "—"
+                        } · Preshoot ${
+                          Number.isFinite(values[17]) ? `${(values[17] as number).toFixed(2)}%` : "—"
                         }`}
+                      </Text>
+                      <Text
+                        class="text-foreground"
+                        style={{ fontSize: 10, fontVariant: ["tabular-nums"], color: token("foreground") }}
+                      >
+                        {`Edges ↑ ${
+                          Number.isFinite(values[18]) ? Math.round(values[18] as number) : "—"
+                        } · ↓ ${Number.isFinite(values[19]) ? Math.round(values[19] as number) : "—"}`}
                       </Text>
                     </View>
                   );

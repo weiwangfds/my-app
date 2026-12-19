@@ -58,6 +58,7 @@ import {
 import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
 import { t } from "nsh/i18n";
 import { AutoMeasurePanel } from "./AutoMeasurePanel";
+import { SpectrumPanel } from "./SpectrumPanel";
 import { defaultChannelName } from "./i18n";
 import { AnnotationPanel } from "./AnnotationPanel";
 
@@ -82,6 +83,7 @@ export interface ScopeChartProps {
   annotationTool: Signal<AnnotationDrawTool | null>;
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
+  showSpectrum: Accessor<boolean>;
 }
 
 type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
@@ -174,6 +176,7 @@ export function ScopeChart(props: ScopeChartProps) {
     if (!m || !(m.span > 0)) return [0, 1];
     return props.view() ?? [0, m.span];
   };
+  const rangeView = computed(() => currentRange());
 
   effect(() => {
     const m = meta();
@@ -1287,6 +1290,13 @@ export function ScopeChart(props: ScopeChartProps) {
         open={props.showStats}
         stats={statsView}
         channelNames={props.channelNames}
+        theme={theme}
+      />
+
+      <SpectrumPanel
+        open={props.showSpectrum}
+        range={rangeView}
+        visibleChannels={props.visibleChannels}
         theme={theme}
       />
 

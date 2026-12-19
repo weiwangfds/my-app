@@ -37,6 +37,43 @@ const onlyChannel = async (app: App, keep: number) => {
   }
 };
 
+let uploadSeq = 0;
+
+const makeSineCsv = (rows: number) => {
+  const lines: string[] = [];
+  for (let i = 0; i < rows; i++) {
+    const time = i * 1e-6;
+    const value = Math.sin((2 * Math.PI * i) / 100);
+    const cells = [time.toExponential(12)];
+    for (let c = 0; c < 7; c++) cells.push(value.toExponential(7));
+    lines.push(cells.join(", "));
+  }
+  return `${lines.join("\n")}\n`;
+};
+
+const openUploadedScope = async (name: string, csv: string) => {
+  const dir = `/tmp/nsh-wave-analysis-${Date.now()}-${uploadSeq++}`;
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1080,
+    height: 800,
+    locale: "zh-CN",
+    storage: { [STORAGE_DIR_KEY]: dir, "app-language": "zh-CN" },
+  });
+  await app.waitFor("id:home-screen", { timeout: 20_000 });
+  const data = new Uint8Array(csv.length);
+  for (let i = 0; i < csv.length; i++) data[i] = csv.charCodeAt(i);
+  app.onPick(() => [{ name, type: "text/csv", data }]);
+  await app.press("id:upload-wave");
+  await app.waitUntil(() => app.shows(`id:wave-file-${name}`), { timeout: 20_000 });
+  await app.press(`id:wave-file-${name}`);
+  await app.waitFor("id:scope-chart", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes(`离线数据 ${name}`)), {
+    timeout: 20_000,
+  });
+  return app;
+};
+
 test("first launch asks for storage location and allows changing it", async () => {
   const dir = `/tmp/nsh-wave-lib-${Date.now()}`;
   const nextDir = `${dir}-next`;
@@ -970,4 +1007,68 @@ test("language defaults to English, switches between Chinese and English, and pe
   await restoredEn.waitFor("id:home-screen", { timeout: 20_000 });
   await restoredEn.waitUntil(() => restoredEn.texts().includes("Oscilloscope Waveforms"));
   expect(restoredEn.texts()).toContain("Upload waveforms");
+});
+
+test("offline auto measurements show extended h6022-style metrics", async () => {
+  const app = await openUploadedScope("sine-measure.csv", makeSineCsv(4096));
+  await app.press("id:stats-toggle");
+  await app.waitFor("id:auto-measure-panel", { timeout: 20_000 });
+  await app.waitUntil(
+    () => {
+      const texts = app.texts();
+      return texts.some((text) => text.includes("AC RMS")) && texts.some((text) => text.includes("Rise "));
+    },
+    { timeout: 20_000 },
+  );
+  const texts = app.texts();
+  expect(
+    texts.some((text) => text.includes("Vpp 2.000") && text.includes("Vmax 1.000") && text.includes("Vmin -1.000")),
+  ).toBe(true);
+  expect(texts.some((text) => text.includes("RMS 0.707") && text.includes("AC RMS 0.707"))).toBe(true);
+  expect(texts.some((text) => text.includes("Freq 10.000 kHz") && text.includes("Duty 50.0%"))).toBe(true);
+  expect(texts.some((text) => /Period \d+\.\d+ µs · Rise \d+\.\d+ µs · Fall \d+\.\d+ µs/.test(text))).toBe(true);
+  expect(texts.some((text) => text.includes("Pulse+ ") && text.includes("Pulse− "))).toBe(true);
+  expect(texts.some((text) => text.includes("Top ") && text.includes("Base ") && text.includes("Vamp "))).toBe(true);
+  expect(texts.some((text) => text.includes("Overshoot ") && text.includes("Preshoot "))).toBe(true);
+  expect(texts.some((text) => text.includes("Edges ↑") && text.includes("↓"))).toBe(true);
+});
+
+test("offline FFT spectrum panel shows peaks, THD, window and channel switches", async () => {
+  const app = await openUploadedScope("sine-spectrum.csv", makeSineCsv(4096));
+  await app.press("id:spectrum-toggle");
+  await app.waitFor("id:spectrum-panel", { timeout: 20_000 });
+  expect(app.shows("id:spectrum-canvas")).toBe(true);
+  const waitReady = () =>
+    app.waitUntil(
+      () => {
+        const summary = app.texts().find((text) => text.includes("峰值")) ?? "";
+        return summary.includes("dBV") && summary.includes("THD") && !summary.includes("正在计算");
+      },
+      { timeout: 20_000 },
+    );
+  await waitReady();
+  let summary = app.texts().find((text) => text.includes("峰值")) ?? "";
+  const frequency = Number(/峰值 ([\d.]+) kHz/.exec(summary)?.[1]);
+  expect(frequency).toBeGreaterThan(9.9);
+  expect(frequency).toBeLessThan(10.1);
+  const dbv = Number(/(-?[\d.]+) dBV/.exec(summary)?.[1]);
+  expect(dbv).toBeGreaterThan(-3.5);
+  expect(dbv).toBeLessThan(-2.5);
+  expect(summary).toMatch(/THD [\d.]+%/);
+
+  expect(app.accessibility("id:spectrum-window-1")?.selected).toBe(true);
+  await app.press("id:spectrum-window-3");
+  expect(app.accessibility("id:spectrum-window-3")?.selected).toBe(true);
+  await waitReady();
+  summary = app.texts().find((text) => text.includes("峰值")) ?? "";
+  expect(summary).toContain("dBV");
+
+  expect(app.accessibility("id:spectrum-channel-0")?.selected).toBe(true);
+  await app.press("id:spectrum-channel-2");
+  expect(app.accessibility("id:spectrum-channel-2")?.selected).toBe(true);
+  await waitReady();
+
+  await app.press("id:stats-toggle");
+  expect(app.shows("id:spectrum-panel")).toBe(false);
+  expect(app.shows("id:auto-measure-panel")).toBe(true);
 });

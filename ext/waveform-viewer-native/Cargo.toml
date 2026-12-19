@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 nsh-core = "0.10.0"
 nsh-base = { version = "0.10.0", default-features = false }
+rustfft = "6"
