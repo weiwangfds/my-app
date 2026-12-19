@@ -204,6 +204,277 @@ impl WaveFile {
         Ok(writer.finish())
     }
 
+    pub(super) fn column_trace(
+        &mut self,
+        channel: usize,
+        x0: f64,
+        x1: f64,
+        y0: f64,
+        y1: f64,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+        start: usize,
+        end: usize,
+        cols: usize,
+    ) -> Result<String, String> {
+        let ky = if y1 == y0 { 0.0 } else { height / (y1 - y0) };
+        let bottom = top + height;
+        let mid_y = r1(top + height / 2.0);
+        let py_of = |value: f64| {
+            if ky == 0.0 {
+                mid_y
+            } else {
+                r1(bottom - (value - y0) * ky)
+            }
+        };
+        let mut writer = PathWriter::new(cols.min(65_536) * 24);
+        let chunk_rows = self.header.chunk_rows as usize;
+        let inv_cols = cols as f64 / (x1 - x0);
+        let mut current_col: Option<usize> = None;
+        let mut first = 0.0f64;
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        let mut last = 0.0f64;
+        let flush = |writer: &mut PathWriter,
+                     col: usize,
+                     first: f64,
+                     min: f64,
+                     max: f64,
+                     last: f64| {
+            let px = left + ((col as f64 + 0.5) / cols as f64) * width;
+            let yf = py_of(first);
+            let yl = py_of(min);
+            let yh = py_of(max);
+            let ye = py_of(last);
+            writer.point(px, yf);
+            if yl != yh {
+                if yf != yl {
+                    writer.vline(yl);
+                }
+                writer.vline(yh);
+                if ye != yh {
+                    writer.vline(ye);
+                }
+            } else if ye != yf {
+                writer.vline(ye);
+            }
+        };
+        let mut pos = start;
+        while pos < end {
+            let ci = pos / chunk_rows;
+            let local_start = pos - ci * chunk_rows;
+            let chunk = *self
+                .chunks
+                .get(ci)
+                .ok_or_else(|| "数据块索引越界".to_owned())?;
+            let stop = end.min((ci + 1) * chunk_rows);
+            let count = stop - pos;
+            let local_end = local_start + count;
+            self.ensure_time_chunk(ci)?;
+            self.ensure_value_chunk(ci)?;
+            let rows = chunk.rows as usize;
+            if local_end > rows {
+                pos = stop;
+                continue;
+            }
+            let times = self.time_cache.find(&ci).unwrap();
+            let values = self.value_cache.find(&ci).unwrap();
+            let base = channel * rows;
+            for offset in 0..count {
+                let time = times
+                    .get(local_start + offset)
+                    .copied()
+                    .unwrap_or(f64::NAN);
+                let value = values
+                    .get(base + local_start + offset)
+                    .copied()
+                    .map(f64::from)
+                    .unwrap_or(f64::NAN);
+                if !time.is_finite() || !value.is_finite() {
+                    if current_col.is_some() {
+                        flush(&mut writer, current_col.unwrap(), first, min, max, last);
+                        current_col = None;
+                    }
+                    writer.gap();
+                    continue;
+                }
+                let col = ((time - x0) * inv_cols)
+                    .floor()
+                    .clamp(0.0, (cols - 1) as f64) as usize;
+                match current_col {
+                    Some(active) if active == col => {
+                        if value < min {
+                            min = value;
+                        }
+                        if value > max {
+                            max = value;
+                        }
+                        last = value;
+                    }
+                    Some(active) => {
+                        flush(&mut writer, active, first, min, max, last);
+                        current_col = Some(col);
+                        first = value;
+                        min = value;
+                        max = value;
+                        last = value;
+                    }
+                    None => {
+                        current_col = Some(col);
+                        first = value;
+                        min = value;
+                        max = value;
+                        last = value;
+                    }
+                }
+            }
+            pos = stop;
+        }
+        if let Some(col) = current_col {
+            flush(&mut writer, col, first, min, max, last);
+        }
+        Ok(writer.finish())
+    }
+
+    pub(super) fn bucket_column_trace(
+        &mut self,
+        channel: usize,
+        level: usize,
+        x0: f64,
+        x1: f64,
+        y0: f64,
+        y1: f64,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+        start: usize,
+        end: usize,
+        cols: usize,
+    ) -> Result<String, String> {
+        let levels = self.header.pyramid_levels as usize;
+        if level >= levels || start >= end {
+            return Ok(String::new());
+        }
+        let Some(span) = PYRAMID_BASE.checked_pow((level + 1) as u32) else {
+            return Ok(String::new());
+        };
+        let b0 = start / span;
+        let b1 = end.div_ceil(span).min(self.header.level_counts[level] as usize);
+        if b1 <= b0 {
+            return Ok(String::new());
+        }
+        let ky = if y1 == y0 { 0.0 } else { height / (y1 - y0) };
+        let bottom = top + height;
+        let mid_y = r1(top + height / 2.0);
+        let py_of = |value: f64| {
+            if ky == 0.0 {
+                mid_y
+            } else {
+                r1(bottom - (value - y0) * ky)
+            }
+        };
+        let mut writer = PathWriter::new(cols.min(65_536) * 24);
+        let inv_cols = cols as f64 / (x1 - x0);
+        let flush = |writer: &mut PathWriter,
+                     col: usize,
+                     first: f64,
+                     min: f64,
+                     max: f64,
+                     last: f64| {
+            let px = left + ((col as f64 + 0.5) / cols as f64) * width;
+            let yf = py_of(first);
+            let yl = py_of(min);
+            let yh = py_of(max);
+            let ye = py_of(last);
+            writer.point(px, yf);
+            if yl != yh {
+                if yf != yl {
+                    writer.vline(yl);
+                }
+                writer.vline(yh);
+                if ye != yh {
+                    writer.vline(ye);
+                }
+            } else if ye != yf {
+                writer.vline(ye);
+            }
+        };
+        let mut current_col: Option<usize> = None;
+        let mut col_first = 0.0f64;
+        let mut col_min = f64::INFINITY;
+        let mut col_max = f64::NEG_INFINITY;
+        let mut col_last = 0.0f64;
+        let mut bucket = b0;
+        while bucket < b1 {
+            let tile = bucket / BUCKET_TILE;
+            self.ensure_tile(level, tile)?;
+            let tile_first = tile * BUCKET_TILE;
+            let tile_last = (tile_first + BUCKET_TILE).min(b1);
+            let from = (bucket - tile_first) * BUCKET_BYTES;
+            let to = (tile_last - tile_first) * BUCKET_BYTES;
+            let Some(buf) = self.tile_cache.find(&(level, tile)) else {
+                bucket = tile_last;
+                continue;
+            };
+            for record in buf[from..to].chunks_exact(BUCKET_BYTES) {
+                let time = get_f64(record, 0);
+                let at = 8 + channel * 16;
+                let first = get_f32(record, at);
+                let min = get_f32(record, at + 4);
+                let max = get_f32(record, at + 8);
+                let last = get_f32(record, at + 12);
+                if !time.is_finite() || !min.is_finite() || !max.is_finite() {
+                    if let Some(active) = current_col.take() {
+                        flush(&mut writer, active, col_first, col_min, col_max, col_last);
+                    }
+                    writer.gap();
+                    continue;
+                }
+                let bucket_first = f64::from(if first.is_nan() { min } else { first });
+                let bucket_last = f64::from(if last.is_nan() { max } else { last });
+                let bucket_min = f64::from(min);
+                let bucket_max = f64::from(max);
+                let col = ((time - x0) * inv_cols)
+                    .floor()
+                    .clamp(0.0, (cols - 1) as f64) as usize;
+                match current_col {
+                    Some(active) if active == col => {
+                        if bucket_min < col_min {
+                            col_min = bucket_min;
+                        }
+                        if bucket_max > col_max {
+                            col_max = bucket_max;
+                        }
+                        col_last = bucket_last;
+                    }
+                    Some(active) => {
+                        flush(&mut writer, active, col_first, col_min, col_max, col_last);
+                        current_col = Some(col);
+                        col_first = bucket_first;
+                        col_min = bucket_min;
+                        col_max = bucket_max;
+                        col_last = bucket_last;
+                    }
+                    None => {
+                        current_col = Some(col);
+                        col_first = bucket_first;
+                        col_min = bucket_min;
+                        col_max = bucket_max;
+                        col_last = bucket_last;
+                    }
+                }
+            }
+            bucket = tile_last;
+        }
+        if let Some(active) = current_col {
+            flush(&mut writer, active, col_first, col_min, col_max, col_last);
+        }
+        Ok(writer.finish())
+    }
+
     pub(super) fn pyramid_window(
         &self,
         start: usize,

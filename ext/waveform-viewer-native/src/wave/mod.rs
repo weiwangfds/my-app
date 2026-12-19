@@ -52,6 +52,7 @@ const TIME_CHUNK_CACHE: usize = 8;
 const VALUE_CHUNK_CACHE: usize = 4;
 const BUCKET_TILE: usize = 256;
 const BUCKET_TILE_CACHE: usize = 64;
+const RAW_COLUMN_LIMIT: usize = CHUNK_ROWS * 3;
 
 struct LruCache<K, V> {
     entries: Vec<(K, V)>,
@@ -833,10 +834,26 @@ impl WaveFile {
         if i1 <= i0 {
             return Ok(String::new());
         }
-        if i1 - i0 <= cols.saturating_mul(2) {
+        let samples = i1 - i0;
+        if samples <= cols.saturating_mul(2) {
             self.raw_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1)
         } else {
-            self.pyramid_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
+            let window = self.pyramid_window(i0, i1, cols);
+            let too_coarse = window
+                .map(|(_, _, _, count)| count > 0 && (count as f64) * 1.25 < width)
+                .unwrap_or(true);
+            if too_coarse && samples <= RAW_COLUMN_LIMIT && samples as f64 <= 16.0 * width {
+                self.column_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
+            } else if too_coarse {
+                let level = window
+                    .map(|(level, _, _, _)| level.saturating_sub(1))
+                    .unwrap_or(0);
+                self.bucket_column_trace(
+                    s, level, x0, x1, y0, y1, left, top, width, height, i0, i1, cols,
+                )
+            } else {
+                self.pyramid_trace(s, x0, x1, y0, y1, left, top, width, height, i0, i1, cols)
+            }
         }
     }
 
