@@ -7,6 +7,7 @@ import {
   type DatasetMeta,
   type MeasureState,
 } from "../scopeData";
+import { annotationShapeLabel } from "./annotations";
 import { HIT_PIXELS } from "./constants";
 import type { HoverInfo, PlotHit, PlotRange } from "./types";
 
@@ -195,10 +196,11 @@ export function buildAnnotationLabel(state: AnnotationState, x0: number, x1: num
   if (!visible.length) return "";
   const parts = visible.map((annotation) => {
     const end = annotation.endTime;
+    const name = annotation.text.trim() || annotationShapeLabel(annotation.shape);
     if (end !== null && end > annotation.time) {
-      return `${annotation.text}（${formatTimeValue(annotation.time, span)} – ${formatTimeValue(end, span)}）`;
+      return `${name}（${formatTimeValue(annotation.time, span)} – ${formatTimeValue(end, span)}）`;
     }
-    return `${annotation.text}（${formatTimeValue(annotation.time, span)}）`;
+    return `${name}（${formatTimeValue(annotation.time, span)}）`;
   });
   return `标注：${parts.join("；")}`;
 }

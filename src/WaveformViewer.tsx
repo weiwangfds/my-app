@@ -13,12 +13,17 @@ import {
   loadError,
   meta,
   type AnnotationBox,
+  type AnnotationDrawTool,
+  type AnnotationPoint,
+  type AnnotationShape,
+  type AnnotationShapeDraft,
   type AnnotationState,
   type MeasureState,
   type WaveAnnotation,
 } from "./scopeData";
 import {
   ANNOTATION_COLORS,
+  annotationShapeLabel,
   annotationStorageKey,
   emptyAnnotationState,
   parseAnnotationState,
@@ -48,11 +53,14 @@ import {
 
 interface AnnotationDraft {
   id: number | null;
+  shape: AnnotationShape;
   text: string;
   timeText: string;
   endText: string;
+  labelFy: number | null;
   color: string;
   box: AnnotationBox | null;
+  points: AnnotationPoint[] | null;
 }
 
 const formatAnnotationTimeInput = (us: number): string =>
@@ -68,7 +76,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
   const annotationsOpen = signal(false);
   const annotationDraft = signal<AnnotationDraft | null>(null);
   const annotationError = signal<string | null>(null);
-  const boxAnnotate = signal(false);
+  const annotationTool = signal<AnnotationDrawTool | null>(null);
   let annotationLoadSeq = 0;
   let annotationTouched = false;
   const visibleChannels = signal<boolean[]>(CHANNELS.map(() => true));
@@ -247,32 +255,38 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     annotationDraft.update((draft) => (draft ? { ...draft, ...patch } : draft));
   };
 
-  const openAnnotationEditor = (time: number, endTime: number | null = null) => {
+  const openAnnotationEditor = (time: number, endTime: number | null = null, labelFy: number | null = null) => {
     annotationError.set(null);
-    boxAnnotate.set(false);
+    annotationTool.set(null);
     annotationMotion.reset();
     annotationDraft.set({
       id: null,
+      shape: "text",
       text: "",
       timeText: formatAnnotationTimeInput(time),
       endText: endTime !== null ? formatAnnotationTimeInput(endTime) : "",
+      labelFy,
       color: ANNOTATION_COLORS[annotations().items.length % ANNOTATION_COLORS.length] ?? ANNOTATION_COLORS[0],
       box: null,
+      points: null,
     });
     void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
   };
 
-  const openBoxAnnotationEditor = (time: number, endTime: number, y0: number, y1: number) => {
+  const openShapeAnnotationEditor = (draft: AnnotationShapeDraft) => {
     annotationError.set(null);
-    boxAnnotate.set(false);
+    annotationTool.set(null);
     annotationMotion.reset();
     annotationDraft.set({
       id: null,
+      shape: draft.shape,
       text: "",
-      timeText: formatAnnotationTimeInput(time),
-      endText: formatAnnotationTimeInput(endTime),
+      timeText: formatAnnotationTimeInput(draft.time),
+      endText: draft.endTime !== null ? formatAnnotationTimeInput(draft.endTime) : "",
+      labelFy: null,
       color: ANNOTATION_COLORS[annotations().items.length % ANNOTATION_COLORS.length] ?? ANNOTATION_COLORS[0],
-      box: { y0, y1 },
+      box: draft.box,
+      points: draft.points,
     });
     void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
   };
@@ -281,15 +295,18 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const item = annotations().items.find((annotation) => annotation.id === id);
     if (!item) return;
     annotationError.set(null);
-    boxAnnotate.set(false);
+    annotationTool.set(null);
     annotationMotion.reset();
     annotationDraft.set({
       id: item.id,
+      shape: item.shape,
       text: item.text,
       timeText: formatAnnotationTimeInput(item.time),
       endText: item.endTime !== null ? formatAnnotationTimeInput(item.endTime) : "",
+      labelFy: item.labelFy,
       color: item.color,
       box: item.box,
+      points: item.points,
     });
     void annotationMotion.play({ ...motions.fadeInUp, duration: 180 });
   };
@@ -316,7 +333,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
     const draft = annotationDraft();
     if (!draft) return;
     const text = draft.text.trim();
-    if (!text) {
+    if (draft.shape === "text" && !text) {
       annotationError.set("请输入标注文字");
       return;
     }
@@ -335,31 +352,53 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
       annotationError.set("开始时间超出波形范围");
       return;
     }
+    const needsEnd = draft.shape === "range" || draft.shape === "rect" || draft.shape === "ellipse";
     let endTime: number | null = null;
     const endText = draft.endText.trim();
-    if (draft.box && !endText) {
-      annotationError.set("框选标注需要结束时间");
+    if (needsEnd && !endText) {
+      annotationError.set("请输入结束时间");
       return;
     }
     if (endText) {
       const end = Number(endText);
-      if (!Number.isFinite(end) || end <= startRaw) {
-        annotationError.set("结束时间必须大于开始时间");
+      if (!Number.isFinite(end)) {
+        annotationError.set("请输入有效的结束时间（µs）");
         return;
       }
-      if (m && end > m.span) {
-        annotationError.set("结束时间超出波形范围");
-        return;
+      if (end <= startRaw) {
+        if (draft.shape === "arrow" || draft.shape === "pen") {
+          endTime = null;
+        } else {
+          annotationError.set("结束时间必须大于开始时间");
+          return;
+        }
+      } else {
+        if (m && end > m.span) {
+          annotationError.set("结束时间超出波形范围");
+          return;
+        }
+        endTime = end;
       }
-      endTime = end;
     }
     const state = annotations();
-    const box = endTime !== null ? draft.box : null;
+    const labelFy = draft.shape === "text" ? draft.labelFy : null;
+    const box = draft.shape === "rect" || draft.shape === "ellipse" ? draft.box : null;
+    const points = draft.shape === "arrow" || draft.shape === "pen" ? draft.points : null;
     if (draft.id !== null) {
       commitAnnotations({
         items: state.items.map((annotation) =>
           annotation.id === draft.id
-            ? { ...annotation, text, time: startRaw, endTime, box, color: draft.color }
+            ? {
+                ...annotation,
+                text,
+                shape: draft.shape,
+                time: startRaw,
+                endTime,
+                labelFy,
+                box,
+                points,
+                color: draft.color,
+              }
             : annotation,
         ),
         nextId: state.nextId,
@@ -368,22 +407,18 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
       const item: WaveAnnotation = {
         id: state.nextId,
         text,
+        shape: draft.shape,
         time: startRaw,
         endTime,
+        labelFy,
         box,
+        points,
         color: draft.color,
       };
       commitAnnotations({ items: [...state.items, item], nextId: state.nextId + 1 });
     }
     annotationDraft.set(null);
     annotationError.set(null);
-  };
-
-  const toggleAnnotations = () => {
-    const next = !annotationsOpen();
-    annotationsOpen.set(next);
-    if (next) statsOpen.set(false);
-    else boxAnnotate.set(false);
   };
 
   const toggleMergeChannel = (index: number) => {
@@ -569,7 +604,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 statsOpen.set(next);
                 if (next) {
                   annotationsOpen.set(false);
-                  boxAnnotate.set(false);
+                  annotationTool.set(null);
                 }
               }}
               style={{
@@ -591,30 +626,6 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             </View>
             <View
               role="button"
-              testID="annotations-toggle"
-              accessibilityLabel={annotationsOpen() ? "隐藏标注" : "显示标注"}
-              accessibilityState={{ selected: annotationsOpen() }}
-              tooltip={<Hint label={annotationsOpen() ? "隐藏标注" : "标注"} />}
-              onPress={toggleAnnotations}
-              style={{
-                ...iconButtonStyle,
-                cursor: "pointer",
-                transitionProperty: "all",
-                transitionDuration: 140,
-                transitionTimingFunction: "ease-out",
-                borderWidth: 1,
-                borderColor: annotationsOpen() ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                backgroundColor: annotationsOpen() ? "#3b82f6" : "rgba(127,127,127,0.08)",
-              }}
-              hoverStyle={{
-                backgroundColor: annotationsOpen() ? "rgba(59,130,246,0.9)" : "rgba(127,127,127,0.16)",
-              }}
-              activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-            >
-              <Icon name="note" size={15} color={annotationsOpen() ? "inverse" : "foreground"} />
-            </View>
-            <View
-              role="button"
               testID="view-reset"
               accessibilityLabel="重置视图"
               tooltip={<Hint label="重置视图" />}
@@ -622,7 +633,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 view.set(null);
                 measurement.set(emptyMeasureState());
                 boxZoom.set(false);
-                boxAnnotate.set(false);
+                annotationTool.set(null);
               }}
               style={{
                 ...iconButtonStyle,
@@ -1024,13 +1035,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               class="text-foreground"
               style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}
             >
-              {annotationDraft()?.box !== null
-                ? annotationDraft()?.id !== null
-                  ? "编辑框选标注"
-                  : "添加框选标注"
-                : annotationDraft()?.id !== null
-                  ? "编辑标注"
-                  : "添加标注"}
+              {`${annotationDraft()?.id !== null ? "编辑" : "添加"}${annotationShapeLabel(annotationDraft()?.shape ?? "text")}`}
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <Each of={ANNOTATION_COLORS}>
@@ -1069,7 +1074,7 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
               value={annotationDraft()?.text ?? ""}
               autoFocus
               maxLength={80}
-              placeholder="输入标注文字"
+              placeholder={annotationDraft()?.shape === "text" ? "输入标注文字" : "输入标注文字（可选）"}
               onChange={(e) => updateAnnotationDraft({ text: e.value })}
               onSubmit={saveAnnotationDraft}
               style={{
@@ -1081,41 +1086,43 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
                 borderRadius: 7,
               }}
             />
-            <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-              时间 µs
-            </Text>
-            <Input
-              testID="annotation-start-input"
-              class="text-foreground border border-border bg-background"
-              value={annotationDraft()?.timeText ?? ""}
-              onChange={(e) => updateAnnotationDraft({ timeText: e.value })}
-              style={{
-                width: 92,
-                height: 30,
-                paddingLeft: 8,
-                paddingRight: 8,
-                fontSize: 12,
-                borderRadius: 7,
-              }}
-            />
-            <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
-              结束 µs
-            </Text>
-            <Input
-              testID="annotation-end-input"
-              class="text-foreground border border-border bg-background"
-              value={annotationDraft()?.endText ?? ""}
-              placeholder="可选"
-              onChange={(e) => updateAnnotationDraft({ endText: e.value })}
-              style={{
-                width: 92,
-                height: 30,
-                paddingLeft: 8,
-                paddingRight: 8,
-                fontSize: 12,
-                borderRadius: 7,
-              }}
-            />
+            <If when={annotationDraft()?.shape !== "arrow" && annotationDraft()?.shape !== "pen"}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
+                时间 µs
+              </Text>
+              <Input
+                testID="annotation-start-input"
+                class="text-foreground border border-border bg-background"
+                value={annotationDraft()?.timeText ?? ""}
+                onChange={(e) => updateAnnotationDraft({ timeText: e.value })}
+                style={{
+                  width: 92,
+                  height: 30,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  fontSize: 12,
+                  borderRadius: 7,
+                }}
+              />
+              <Text class="text-muted-foreground" style={{ fontSize: 11, color: token("muted-foreground") }}>
+                结束 µs
+              </Text>
+              <Input
+                testID="annotation-end-input"
+                class="text-foreground border border-border bg-background"
+                value={annotationDraft()?.endText ?? ""}
+                placeholder={annotationDraft()?.shape === "text" ? "可选" : ""}
+                onChange={(e) => updateAnnotationDraft({ endText: e.value })}
+                style={{
+                  width: 92,
+                  height: 30,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  fontSize: 12,
+                  borderRadius: 7,
+                }}
+              />
+            </If>
             <If when={annotationError() !== null}>
               <Text
                 testID="annotation-error"
@@ -1200,12 +1207,12 @@ export function WaveformViewer(props: { path: string; onBack: () => void }) {
             annotations={annotations}
             annotationsOpen={annotationsOpen}
             onAddAnnotation={openAnnotationEditor}
-            onAddBoxAnnotation={openBoxAnnotationEditor}
+            onAddShapeAnnotation={openShapeAnnotationEditor}
             onEditAnnotation={editAnnotation}
             onDeleteAnnotation={deleteAnnotation}
             onClearAnnotations={clearAnnotations}
             autoRange={autoRange}
-            boxAnnotate={boxAnnotate}
+            annotationTool={annotationTool}
             boxZoom={boxZoom}
             showStats={statsOpen}
           />

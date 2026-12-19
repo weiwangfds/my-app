@@ -295,12 +295,31 @@ export interface AnnotationBox {
   y1: number;
 }
 
+export interface AnnotationPoint {
+  time: number;
+  fy: number;
+}
+
+export type AnnotationShape = "text" | "range" | "rect" | "ellipse" | "arrow" | "pen";
+export type AnnotationDrawTool = "range" | "rect" | "ellipse" | "arrow" | "pen";
+
+export interface AnnotationShapeDraft {
+  shape: AnnotationShape;
+  time: number;
+  endTime: number | null;
+  box: AnnotationBox | null;
+  points: AnnotationPoint[] | null;
+}
+
 export interface WaveAnnotation {
   id: number;
   text: string;
+  shape: AnnotationShape;
   time: number; // anchor time in microseconds
   endTime: number | null; // range end in microseconds; null for a point annotation
-  box: AnnotationBox | null; // normalized plot height range for a box annotation
+  labelFy: number | null; // normalized cursor height for text annotations
+  box: AnnotationBox | null; // normalized plot height range for rect/ellipse annotations
+  points: AnnotationPoint[] | null; // normalized points for arrow/pen annotations
   color: string;
 }
 

@@ -13,6 +13,8 @@ import {
   sampleChannel,
   store,
   zoomRange,
+  type AnnotationDrawTool,
+  type AnnotationShapeDraft,
   type AnnotationState,
   type CursorLine,
   type MeasureState,
@@ -33,7 +35,7 @@ import {
   hitTestMeasurement,
   hitsWaveformEnvelope,
 } from "./scope/labels";
-import { annotationTimeLabel, hitTestAnnotation } from "./scope/annotations";
+import { annotationShapeLabel, annotationTimeLabel, hitTestAnnotation } from "./scope/annotations";
 import {
   buildChannelLanes,
   buildLaneEntries,
@@ -47,28 +49,13 @@ import {
   scaleLaneHeights,
   totalLaneHeight,
 } from "./scope/model";
-import type { HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
+import type { AnnotationPreview, HoverInfo, LaneEntry, PlotHit, PlotRange } from "./scope/types";
 import { Hint, Icon } from "./ui/Icon";
 
 const FILL = { position: "absolute" as const, left: 0, top: 0, right: 0, bottom: 0 };
 
 const formatStatVoltage = (value: number | undefined) =>
   Number.isFinite(value) ? (value as number).toFixed(3) : "—";
-
-const annotationPanelButtonStyle = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 4,
-  paddingLeft: 8,
-  paddingRight: 8,
-  paddingTop: 4,
-  paddingBottom: 4,
-  borderRadius: 7,
-  borderWidth: 1,
-  borderColor: "rgba(127,127,127,0.18)",
-  backgroundColor: "rgba(127,127,127,0.06)",
-  cursor: "pointer" as const,
-};
 
 const annotationPanelIconButtonStyle = {
   width: 26,
@@ -88,30 +75,32 @@ export interface ScopeChartProps {
   view: Signal<[number, number] | null>;
   measurement: Signal<MeasureState>;
   annotations: Signal<AnnotationState>;
-  annotationsOpen: Accessor<boolean>;
-  onAddAnnotation: (time: number, endTime?: number | null) => void;
-  onAddBoxAnnotation: (time: number, endTime: number, y0: number, y1: number) => void;
+  annotationsOpen: Signal<boolean>;
+  onAddAnnotation: (time: number, endTime?: number | null, labelFy?: number | null) => void;
+  onAddShapeAnnotation: (draft: AnnotationShapeDraft) => void;
   onEditAnnotation: (id: number) => void;
   onDeleteAnnotation: (id: number) => void;
   onClearAnnotations: () => void;
   autoRange: Accessor<boolean>;
-  boxAnnotate: Signal<boolean>;
+  annotationTool: Signal<AnnotationDrawTool | null>;
   boxZoom: Signal<boolean>;
   showStats: Accessor<boolean>;
 }
 
-type PlotGesture = "pan" | "box" | "xLine" | "yLine" | "xArrow" | "yArrow";
+type PlotGesture = "pan" | "box" | "shape" | "xLine" | "yLine" | "xArrow" | "yArrow";
 
 /** Offline oscilloscope: stacked lanes (or merged overlay), labels on the left, one shared time axis, wheel/pinch zoom, drag pan and per-channel hover readout. */
 export function ScopeChart(props: ScopeChartProps) {
   const theme = computed(() => resolveTheme(undefined, "system-ui", 11));
   const cursorFrac = signal<{ fx: number; fy: number } | null>(null);
   const boxSelection = signal<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const shapePreview = signal<AnnotationPreview | null>(null);
   let plotWidth = 0;
   let plotHeight = 0;
   let drag:
     | { kind: "pan"; startX: number; range: [number, number] }
     | { kind: "box"; startX: number; startY: number }
+    | { kind: "shape"; tool: AnnotationDrawTool; startX: number; startY: number; points: { x: number; y: number }[] }
     | { kind: "xLine" | "yLine"; lineId: number; startX: number; range: [number, number] }
     | { kind: "xArrow" | "yArrow"; startX: number; range: [number, number] }
     | null = null;
@@ -396,6 +385,7 @@ export function ScopeChart(props: ScopeChartProps) {
     const [x0, x1] = currentRange();
     const span = x1 - x0;
     const time = span > 0 && plotWidth > 0 ? xToTime(x, plotWidth) : 0;
+    const labelFy = plotHeight > 0 ? Math.max(0, Math.min(1, y / plotHeight)) : null;
     const annotationHit = hitTestAnnotation({
       x,
       y,
@@ -409,15 +399,32 @@ export function ScopeChart(props: ScopeChartProps) {
       { label: "添加 X 光标线（时间）", onSelect: () => addCursorLine("x", x, y) },
       { label: "添加 Y 光标线（电压）", onSelect: () => addCursorLine("y", x, y) },
       { type: "separator" },
-      { label: "添加文字标注…", onSelect: () => props.onAddAnnotation(time, null) },
-      { label: "添加区间标注（当前视图）…", onSelect: () => props.onAddAnnotation(x0, x1) },
-      { label: "添加框选标注（拖动选择区域）…", onSelect: () => props.boxAnnotate.set(true) },
+      { label: "文字标注（点击位置）…", onSelect: () => props.onAddAnnotation(time, null, labelFy) },
+      { label: "矩形标注（拖动绘制）…", onSelect: () => props.annotationTool.set("rect") },
+      { label: "椭圆标注（拖动绘制）…", onSelect: () => props.annotationTool.set("ellipse") },
+      { label: "区间标注（拖动绘制）…", onSelect: () => props.annotationTool.set("range") },
+      { label: "箭头标注（拖动绘制）…", onSelect: () => props.annotationTool.set("arrow") },
+      { label: "画笔标注（自由绘制）…", onSelect: () => props.annotationTool.set("pen") },
+      { type: "separator" },
     ];
     if (annotationHit) {
+      const name = annotationHit.text || annotationShapeLabel(annotationHit.shape);
       items.push(
+        { label: `编辑标注：${name}`, onSelect: () => props.onEditAnnotation(annotationHit.id) },
+        { label: `删除标注：${name}`, onSelect: () => props.onDeleteAnnotation(annotationHit.id) },
         { type: "separator" },
-        { label: `编辑标注：${annotationHit.text}`, onSelect: () => props.onEditAnnotation(annotationHit.id) },
-        { label: `删除标注：${annotationHit.text}`, onSelect: () => props.onDeleteAnnotation(annotationHit.id) },
+      );
+    }
+    const annotationItems = props.annotations().items;
+    items.push({
+      label: `标注列表（${annotationItems.length}）…`,
+      onSelect: () => props.annotationsOpen.set(!props.annotationsOpen()),
+    });
+    if (annotationItems.length > 0) {
+      const latest = annotationItems.reduce((a, b) => (b.id > a.id ? b : a));
+      items.push(
+        { label: "撤销最近标注", onSelect: () => props.onDeleteAnnotation(latest.id) },
+        { label: "清除全部标注", onSelect: () => props.onClearAnnotations() },
       );
     }
     if (state.lines.length > 0) {
@@ -425,9 +432,6 @@ export function ScopeChart(props: ScopeChartProps) {
       for (const line of state.lines) {
         items.push({ label: `删除 ${line.label}`, onSelect: () => removeCursorLine(line.id) });
       }
-    }
-    if (props.annotations().items.length > 0) {
-      items.push({ type: "separator" }, { label: "清除全部标注", onSelect: () => props.onClearAnnotations() });
     }
     items.push({ type: "separator" }, { label: "清除全部标记", onSelect: () => props.measurement.set(emptyMeasureState()) });
     void Menu.popup(items, at).catch(() => {});
@@ -449,7 +453,20 @@ export function ScopeChart(props: ScopeChartProps) {
 
   const onGrant = (e: GestureResponderEvent) => {
     cancelViewAnimation();
-    if (props.boxAnnotate() || props.boxZoom() || e.modifiers.shift) {
+    const tool = props.annotationTool();
+    if (tool) {
+      if (!(plotWidth > 0) || !(plotHeight > 0)) return false;
+      const x = Math.min(plotWidth, Math.max(0, e.locationX));
+      const y = Math.min(plotHeight, Math.max(0, e.locationY));
+      const point = { x, y };
+      drag = { kind: "shape", tool, startX: x, startY: y, points: [point] };
+      plotGesture.set("shape");
+      shapePreview.set({ tool, x0: x, y0: y, x1: x, y1: y, points: [point] });
+      cursorFrac.set(null);
+      hoverHit.set(null);
+      return true;
+    }
+    if (props.boxZoom() || e.modifiers.shift) {
       if (!(plotWidth > 0) || !(plotHeight > 0)) return false;
       const x = Math.min(plotWidth, Math.max(0, e.locationX));
       const y = Math.min(plotHeight, Math.max(0, e.locationY));
@@ -476,6 +493,20 @@ export function ScopeChart(props: ScopeChartProps) {
   const onMove = (e: GestureResponderEvent) => {
     const d = drag;
     if (!d || !(plotWidth > 0)) return;
+    if (d.kind === "shape") {
+      const x = Math.min(plotWidth, Math.max(0, e.locationX));
+      const y = Math.min(plotHeight, Math.max(0, e.locationY));
+      if (d.tool === "pen") {
+        const last = d.points[d.points.length - 1];
+        if ((!last || Math.hypot(x - last.x, y - last.y) >= 2) && d.points.length < 500) {
+          d.points.push({ x, y });
+        }
+        shapePreview.set({ tool: d.tool, x0: d.startX, y0: d.startY, x1: x, y1: y, points: d.points.slice() });
+      } else {
+        shapePreview.set({ tool: d.tool, x0: d.startX, y0: d.startY, x1: x, y1: y, points: [] });
+      }
+      return;
+    }
     if (d.kind === "box") {
       const x = Math.min(plotWidth, Math.max(0, e.locationX));
       const y = Math.min(plotHeight, Math.max(0, e.locationY));
@@ -522,27 +553,85 @@ export function ScopeChart(props: ScopeChartProps) {
     const d = drag;
     drag = null;
     plotGesture.set(null);
+    if (d?.kind === "shape") {
+      const preview = shapePreview();
+      shapePreview.set(null);
+      if (!applyBox || !preview || !(plotWidth > 0) || !(plotHeight > 0)) return;
+      const [x0, x1] = currentRange();
+      const span = x1 - x0;
+      if (!(span > 0)) return;
+      const toTime = (px: number) => x0 + (Math.max(0, Math.min(plotWidth, px)) / plotWidth) * span;
+      const toFy = (py: number) => Math.max(0, Math.min(1, py / plotHeight));
+      const left = Math.max(0, Math.min(plotWidth, Math.min(preview.x0, preview.x1)));
+      const right = Math.max(0, Math.min(plotWidth, Math.max(preview.x0, preview.x1)));
+      const top = Math.max(0, Math.min(plotHeight, Math.min(preview.y0, preview.y1)));
+      const bottom = Math.max(0, Math.min(plotHeight, Math.max(preview.y0, preview.y1)));
+      let draft: AnnotationShapeDraft | null = null;
+      if (d.tool === "range") {
+        if (right - left < 6) return;
+        const t1 = toTime(left);
+        const t2 = toTime(right);
+        draft = { shape: "range", time: Math.min(t1, t2), endTime: Math.max(t1, t2), box: null, points: null };
+      } else if (d.tool === "rect" || d.tool === "ellipse") {
+        if (right - left < 6 || bottom - top < 6) return;
+        const t1 = toTime(left);
+        const t2 = toTime(right);
+        draft = {
+          shape: d.tool,
+          time: Math.min(t1, t2),
+          endTime: Math.max(t1, t2),
+          box: { y0: toFy(top), y1: toFy(bottom) },
+          points: null,
+        };
+      } else if (d.tool === "arrow") {
+        const ax = d.startX;
+        const ay = d.startY;
+        const bx = preview.x1;
+        const by = preview.y1;
+        if (Math.hypot(bx - ax, by - ay) < 8) return;
+        const t1 = toTime(ax);
+        const t2 = toTime(bx);
+        const minT = Math.min(t1, t2);
+        const maxT = Math.max(t1, t2);
+        draft = {
+          shape: "arrow",
+          time: minT,
+          endTime: maxT > minT ? maxT : null,
+          box: null,
+          points: [
+            { time: t1, fy: toFy(ay) },
+            { time: t2, fy: toFy(by) },
+          ],
+        };
+      } else {
+        const rawPoints = d.points.length > 1 ? d.points : d.points.concat({ x: preview.x1, y: preview.y1 });
+        const mapped = rawPoints.map((point) => ({ time: toTime(point.x), fy: toFy(point.y) }));
+        let minT = Infinity;
+        let maxT = -Infinity;
+        for (const point of mapped) {
+          if (point.time < minT) minT = point.time;
+          if (point.time > maxT) maxT = point.time;
+        }
+        if (!Number.isFinite(minT) || !Number.isFinite(maxT)) return;
+        draft = {
+          shape: "pen",
+          time: minT,
+          endTime: maxT > minT ? maxT : null,
+          box: null,
+          points: mapped,
+        };
+      }
+      if (!draft) return;
+      props.annotationTool.set(null);
+      props.onAddShapeAnnotation(draft);
+      return;
+    }
     if (d?.kind !== "box") return;
     const box = boxSelection();
     boxSelection.set(null);
     if (!applyBox || !box || !(plotWidth > 0)) return;
     const left = Math.min(box.x0, box.x1);
     const right = Math.max(box.x0, box.x1);
-    const top = Math.min(box.y0, box.y1);
-    const bottom = Math.max(box.y0, box.y1);
-    if (props.boxAnnotate()) {
-      if (right - left < 6 || bottom - top < 6 || !(plotHeight > 0)) return;
-      const [x0, x1] = currentRange();
-      const span = x1 - x0;
-      if (!(span > 0)) return;
-      const t1 = x0 + (left / plotWidth) * span;
-      const t2 = x0 + (right / plotWidth) * span;
-      const y0 = Math.max(0, Math.min(1, top / plotHeight));
-      const y1 = Math.max(0, Math.min(1, bottom / plotHeight));
-      props.boxAnnotate.set(false);
-      props.onAddBoxAnnotation(Math.min(t1, t2), Math.max(t1, t2), y0, y1);
-      return;
-    }
     if (right - left < 6) return;
     const [x0, x1] = currentRange();
     const span = x1 - x0;
@@ -823,10 +912,11 @@ export function ScopeChart(props: ScopeChartProps) {
     const g = plotGesture();
     if (g === "pan") return "grabbing";
     if (g === "box") return "crosshair";
+    if (g === "shape") return "crosshair";
     if (g === "xLine") return "col-resize";
     if (g === "yLine") return "row-resize";
     if (g === "xArrow" || g === "yArrow") return "move";
-    if (props.boxAnnotate()) return "crosshair";
+    if (props.annotationTool()) return "crosshair";
     if (props.boxZoom()) return "crosshair";
     const hit = hoverHit();
     if (hit === "xLine") return "col-resize";
@@ -1135,7 +1225,17 @@ export function ScopeChart(props: ScopeChartProps) {
               cursorFrac.set(null);
               hoverHit.set(null);
             }}
-            onContextMenu={(e) => openMeasureMenu(e.position.x, e.position.y, e.pagePosition)}
+            onContextMenu={(e) => {
+              if (props.annotationTool()) {
+                props.annotationTool.set(null);
+                shapePreview.set(null);
+                drag = null;
+                plotGesture.set(null);
+                boxSelection.set(null);
+                return;
+              }
+              openMeasureMenu(e.position.x, e.position.y, e.pagePosition);
+            }}
             onStartShouldSetResponder={() => true}
             onResponderTerminationRequest={() => false}
             onResponderGrant={(e) => onGrant(e)}
@@ -1153,6 +1253,7 @@ export function ScopeChart(props: ScopeChartProps) {
                 meta,
                 measurement: () => props.measurement(),
                 annotations: () => props.annotations(),
+                annotationPreview: () => shapePreview(),
                 displayRange,
                 currentRange,
                 channelLanes,
@@ -1305,74 +1406,19 @@ export function ScopeChart(props: ScopeChartProps) {
                 {`${props.annotations().items.length} 条`}
               </Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <View
-                role="button"
-                testID="annotation-add"
-                accessibilityLabel="添加文字标注"
-                tooltip={<Hint label="在当前视图中心添加文字标注" />}
-                onPress={() => {
-                  const [x0, x1] = currentRange();
-                  props.onAddAnnotation((x0 + x1) / 2, null);
-                }}
-                style={annotationPanelButtonStyle}
-                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-              >
-                <Icon name="note" size={12} color="foreground" />
-                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
-                  文字
-                </Text>
-              </View>
-              <View
-                role="button"
-                testID="annotation-add-box"
-                accessibilityLabel="画框标注"
-                accessibilityState={{ selected: props.boxAnnotate() }}
-                tooltip={<Hint label={props.boxAnnotate() ? "取消画框标注" : "拖动框选区域添加框选标注"} />}
-                onPress={() => props.boxAnnotate.set(!props.boxAnnotate())}
-                style={{
-                  ...annotationPanelButtonStyle,
-                  borderColor: props.boxAnnotate() ? "#3b82f6" : "rgba(127,127,127,0.18)",
-                  backgroundColor: props.boxAnnotate() ? "rgba(59,130,246,0.16)" : "rgba(127,127,127,0.06)",
-                }}
-                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-              >
-                <Icon name="box" size={12} color="foreground" />
-                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
-                  画框
-                </Text>
-              </View>
-              <View
-                role="button"
-                testID="annotation-add-range"
-                accessibilityLabel="添加区间标注"
-                tooltip={<Hint label="用当前视图范围添加区间标注" />}
-                onPress={() => {
-                  const [x0, x1] = currentRange();
-                  props.onAddAnnotation(x0, x1);
-                }}
-                style={annotationPanelButtonStyle}
-                hoverStyle={{ backgroundColor: "rgba(127,127,127,0.14)" }}
-                activeStyle={{ opacity: 0.72, transform: "scale(0.97)" }}
-              >
-                <Icon name="box" size={12} color="foreground" />
-                <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
-                  区间
-                </Text>
-              </View>
-            </View>
+            <Text class="text-muted-foreground" style={{ fontSize: 10, color: token("muted-foreground") }}>
+              右键波形操作
+            </Text>
           </View>
 
-              {props.annotations().items.length === 0 ? (
-                <Text
-                  testID="annotation-empty"
-                  class="text-muted-foreground"
-                  style={{ fontSize: 11, lineHeight: 17, color: token("muted-foreground") }}
-                >
-                  右键波形添加文字标注，或创建区间/框选标注。
-                </Text>
+          {props.annotations().items.length === 0 ? (
+            <Text
+              testID="annotation-empty"
+              class="text-muted-foreground"
+              style={{ fontSize: 11, lineHeight: 17, color: token("muted-foreground") }}
+            >
+              右键波形选择文字、矩形、椭圆、区间、箭头或画笔标注工具。
+            </Text>
           ) : (
             <Scroll style={{ maxHeight: 330 }}>
               <View style={{ flexDirection: "column", gap: 2 }}>
@@ -1399,7 +1445,7 @@ export function ScopeChart(props: ScopeChartProps) {
                             class="text-foreground"
                             style={{ fontSize: 12, fontWeight: "600", color: token("foreground") }}
                           >
-                            {a.text}
+                            {a.text || annotationShapeLabel(a.shape)}
                           </Text>
                           <Text
                             testID={`annotation-time-${a.id}`}
@@ -1412,7 +1458,7 @@ export function ScopeChart(props: ScopeChartProps) {
                         <View
                           role="button"
                           testID={`annotation-edit-${a.id}`}
-                          accessibilityLabel={`编辑标注 ${a.text}`}
+                          accessibilityLabel={`编辑标注 ${a.text || annotationShapeLabel(a.shape)}`}
                           tooltip={<Hint label="编辑标注" />}
                           onPress={() => props.onEditAnnotation(a.id)}
                           style={annotationPanelIconButtonStyle}
@@ -1424,7 +1470,7 @@ export function ScopeChart(props: ScopeChartProps) {
                         <View
                           role="button"
                           testID={`annotation-delete-${a.id}`}
-                          accessibilityLabel={`删除标注 ${a.text}`}
+                          accessibilityLabel={`删除标注 ${a.text || annotationShapeLabel(a.shape)}`}
                           tooltip={<Hint label="删除标注" />}
                           onPress={() => props.onDeleteAnnotation(a.id)}
                           style={annotationPanelIconButtonStyle}
@@ -1443,9 +1489,9 @@ export function ScopeChart(props: ScopeChartProps) {
         </View>
       </If>
 
-      <If when={props.boxAnnotate()}>
+      <If when={props.annotationTool() !== null}>
         <View
-          testID="box-annotate-hint"
+          testID="annotation-tool-hint"
           style={{
             position: "absolute",
             left: 10,
@@ -1465,13 +1511,24 @@ export function ScopeChart(props: ScopeChartProps) {
           }}
         >
           <Text class="text-foreground" style={{ fontSize: 11, fontWeight: "600", color: token("foreground") }}>
-            拖动框选要标注的区域
+            {props.annotationTool() === "rect"
+              ? "拖动绘制矩形标注；右键取消"
+              : props.annotationTool() === "ellipse"
+                ? "拖动绘制椭圆标注；右键取消"
+                : props.annotationTool() === "range"
+                  ? "拖动绘制区间标注；右键取消"
+                  : props.annotationTool() === "arrow"
+                    ? "拖动绘制箭头标注；右键取消"
+                    : "按住拖动绘制画笔标注；右键取消"}
           </Text>
           <View
             role="button"
-            testID="box-annotate-cancel"
-            accessibilityLabel="取消框选标注"
-            onPress={() => props.boxAnnotate.set(false)}
+            testID="annotation-tool-cancel"
+            accessibilityLabel="取消绘制标注"
+            onPress={() => {
+              props.annotationTool.set(null);
+              shapePreview.set(null);
+            }}
             style={{
               paddingLeft: 7,
               paddingRight: 7,

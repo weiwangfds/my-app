@@ -1,7 +1,16 @@
-import { formatTimeValue, type AnnotationBox, type AnnotationState, type WaveAnnotation } from "../scopeData";
+import {
+  formatTimeValue,
+  type AnnotationBox,
+  type AnnotationPoint,
+  type AnnotationShape,
+  type AnnotationState,
+  type WaveAnnotation,
+} from "../scopeData";
 
 export const ANNOTATION_COLORS = ["#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#fb7185", "#60a5fa"];
 export const ANNOTATION_STORAGE_PREFIX = "waveform-annotations:";
+
+const SHAPES: AnnotationShape[] = ["text", "range", "rect", "ellipse", "arrow", "pen"];
 
 export function emptyAnnotationState(): AnnotationState {
   return { items: [], nextId: 1 };
@@ -13,6 +22,38 @@ export function annotationStorageKey(path: string): string {
 
 export function serializeAnnotationState(state: AnnotationState): string {
   return JSON.stringify({ items: state.items, nextId: state.nextId });
+}
+
+export function annotationShapeLabel(shape: AnnotationShape): string {
+  switch (shape) {
+    case "range":
+      return "区间标注";
+    case "rect":
+      return "矩形标注";
+    case "ellipse":
+      return "椭圆标注";
+    case "arrow":
+      return "箭头标注";
+    case "pen":
+      return "画笔标注";
+    default:
+      return "文字标注";
+  }
+}
+
+function parsePoints(raw: unknown): AnnotationPoint[] | null {
+  if (!Array.isArray(raw)) return null;
+  const points: AnnotationPoint[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const point = entry as Record<string, unknown>;
+    const time = typeof point.time === "number" && Number.isFinite(point.time) && point.time >= 0 ? point.time : NaN;
+    const fyRaw = typeof point.fy === "number" && Number.isFinite(point.fy) ? point.fy : NaN;
+    if (!Number.isFinite(time) || !Number.isFinite(fyRaw)) continue;
+    points.push({ time, fy: Math.max(0, Math.min(1, fyRaw)) });
+    if (points.length >= 600) break;
+  }
+  return points.length >= 2 ? points : null;
 }
 
 export function parseAnnotationState(raw: string | null): AnnotationState {
@@ -33,7 +74,7 @@ export function parseAnnotationState(raw: string | null): AnnotationState {
     if (!entry || typeof entry !== "object") continue;
     const item = entry as Record<string, unknown>;
     const id = typeof item.id === "number" && Number.isFinite(item.id) ? Math.floor(item.id) : NaN;
-    const text = typeof item.text === "string" ? item.text.trim() : "";
+    const rawText = typeof item.text === "string" ? item.text.trim() : "";
     const time = typeof item.time === "number" && Number.isFinite(item.time) ? item.time : NaN;
     const endRaw = item.endTime;
     const endTime =
@@ -49,14 +90,44 @@ export function parseAnnotationState(raw: string | null): AnnotationState {
         if (y1 > y0) box = { y0, y1 };
       }
     }
+    const points = parsePoints(item.points);
+    const labelFyRaw =
+      typeof item.labelFy === "number" && Number.isFinite(item.labelFy)
+        ? Math.max(0, Math.min(1, item.labelFy))
+        : null;
+    let shape: AnnotationShape;
+    if (typeof item.shape === "string" && SHAPES.includes(item.shape as AnnotationShape)) {
+      shape = item.shape as AnnotationShape;
+    } else if (box) {
+      shape = "rect";
+    } else if (endTime !== null) {
+      shape = "range";
+    } else {
+      shape = "text";
+    }
+    if ((shape === "rect" || shape === "ellipse") && !box) {
+      shape = endTime !== null ? "range" : "text";
+    }
+    if ((shape === "arrow" || shape === "pen") && !points) continue;
+    if (shape === "text" && !rawText) continue;
     const color =
       typeof item.color === "string" && /^#[0-9a-fA-F]{6}$/.test(item.color)
         ? item.color
         : ANNOTATION_COLORS[0];
-    if (!(id > 0) || seen.has(id) || !text || !Number.isFinite(time) || time < 0) continue;
+    if (!(id > 0) || seen.has(id) || !Number.isFinite(time) || time < 0) continue;
     seen.add(id);
     maxId = Math.max(maxId, id);
-    items.push({ id, text, time, endTime, box, color });
+    items.push({
+      id,
+      text: rawText,
+      shape,
+      time,
+      endTime,
+      labelFy: shape === "text" ? labelFyRaw : null,
+      box: shape === "rect" || shape === "ellipse" ? box : null,
+      points: shape === "arrow" || shape === "pen" ? points : null,
+      color,
+    });
   }
   items.sort((a, b) => a.time - b.time || a.id - b.id);
   const nextRaw = typeof source.nextId === "number" && Number.isFinite(source.nextId) ? Math.floor(source.nextId) : 1;
@@ -70,12 +141,13 @@ export function annotationTimeLabel(annotation: WaveAnnotation, spanUs: number):
   return formatTimeValue(annotation.time, spanUs);
 }
 
-export function visibleAnnotations(state: AnnotationState, x0: number, x1: number): WaveAnnotation[] {
-  if (!(x1 > x0)) return [];
-  return state.items.filter((annotation) => {
-    const end = annotation.endTime !== null && annotation.endTime > annotation.time ? annotation.endTime : annotation.time;
-    return end >= x0 && annotation.time <= x1;
-  });
+function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  if (!(lengthSq > 0)) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 export interface AnnotationHitInput {
@@ -91,31 +163,56 @@ export interface AnnotationHitInput {
 export function hitTestAnnotation(input: AnnotationHitInput): WaveAnnotation | null {
   const { x, y, plotWidth, plotHeight, state, x0, x1 } = input;
   const span = x1 - x0;
-  if (!(span > 0) || !(plotWidth > 0) || !state.items.length) return null;
+  if (!(span > 0) || !(plotWidth > 0) || !(plotHeight > 0) || !state.items.length) return null;
   const xOf = (time: number) => ((time - x0) / span) * plotWidth;
   let best: WaveAnnotation | null = null;
   let bestDistance = Infinity;
   for (const annotation of state.items) {
-    const startX = xOf(annotation.time);
     const isRange = annotation.endTime !== null && annotation.endTime > annotation.time;
+    const startX = xOf(annotation.time);
     const endX = isRange ? xOf(annotation.endTime as number) : startX;
     const left = Math.min(startX, endX);
     const right = Math.max(startX, endX);
-    if (right < -8 || left > plotWidth + 8) continue;
-    let distance = Math.abs(x - startX);
-    if (annotation.box) {
+    let distance = Infinity;
+
+    if (annotation.shape === "arrow" || annotation.shape === "pen") {
+      const points = annotation.points;
+      if (!points || points.length < 2) continue;
+      const px = points.map((point) => ({ x: xOf(point.time), y: point.fy * plotHeight }));
+      const limit = annotation.shape === "arrow" ? 1 : px.length - 1;
+      for (let i = 0; i < limit; i++) {
+        const a = px[i];
+        const b = annotation.shape === "arrow" ? px[px.length - 1] : px[i + 1];
+        distance = Math.min(distance, distanceToSegment(x, y, a.x, a.y, b.x, b.y));
+      }
+    } else if (annotation.shape === "rect" && annotation.box) {
+      if (right < -8 || left > plotWidth + 8) continue;
       const top = annotation.box.y0 * plotHeight;
       const bottom = annotation.box.y1 * plotHeight;
       const dx = x < left ? left - x : x > right ? x - right : 0;
       const dy = y < top ? top - y : y > bottom ? y - bottom : 0;
-      if ((x >= left && x <= right && y >= top && y <= bottom) || (dx <= 8 && dy <= 8)) {
-        distance = Math.max(dx, dy);
+      distance = Math.max(dx, dy);
+    } else if (annotation.shape === "ellipse" && annotation.box) {
+      if (right < -8 || left > plotWidth + 8) continue;
+      const top = annotation.box.y0 * plotHeight;
+      const bottom = annotation.box.y1 * plotHeight;
+      const cx = (left + right) / 2;
+      const cy = (top + bottom) / 2;
+      const rx = Math.max(0.5, (right - left) / 2);
+      const ry = Math.max(0.5, (bottom - top) / 2);
+      const nx = (x - cx) / rx;
+      const ny = (y - cy) / ry;
+      const radial = Math.hypot(nx, ny);
+      distance = radial <= 1 ? 0 : (radial - 1) * Math.min(rx, ry);
+    } else {
+      if (right < -8 || left > plotWidth + 8) continue;
+      if (isRange) {
+        distance = x >= left && x <= right ? 0 : Math.min(Math.abs(x - left), Math.abs(x - right));
       } else {
-        continue;
+        distance = Math.abs(x - startX);
       }
-    } else if (isRange) {
-      distance = x >= left && x <= right ? 0 : Math.min(Math.abs(x - left), Math.abs(x - right));
     }
+
     if (distance <= 8 && distance < bestDistance) {
       bestDistance = distance;
       best = annotation;

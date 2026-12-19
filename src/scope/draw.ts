@@ -12,7 +12,7 @@ import {
   type MeasureState,
 } from "../scopeData";
 import { Y_AXIS } from "./constants";
-import type { BoxRect, HoverInfo, LaneAnimState, PlotRange } from "./types";
+import type { AnnotationPreview, BoxRect, HoverInfo, LaneAnimState, PlotRange } from "./types";
 
 export interface WaveLanesContext {
   theme: () => ChartTheme;
@@ -123,6 +123,7 @@ export interface ScopeOverlayContext {
   meta: () => DatasetMeta | null;
   measurement: () => MeasureState;
   annotations: () => AnnotationState;
+  annotationPreview: () => AnnotationPreview | null;
   displayRange: () => [number, number] | null;
   currentRange: () => [number, number];
   channelLanes: () => number[];
@@ -139,6 +140,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
     meta,
     measurement,
     annotations,
+    annotationPreview,
     displayRange,
     currentRange,
     channelLanes,
@@ -176,7 +178,8 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                 cx.fillText(text, left + 6, top + h / 2);
               };
 
-              if (span0 > 0 && meas.lines.length > 0) {
+              const drawMeasurements = () => {
+                if (!(span0 > 0 && meas.lines.length > 0)) return;
                 const palette = ["#f97316", "#8b5cf6", "#10b981", "#e11d48", "#eab308", "#06b6d4"];
                 const measureColor = "#0ea5e9";
                 const xOf = (time: number) => ((time - x0) / span0) * width;
@@ -362,7 +365,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                   .sort((a, b) => a.time - b.time || a.id - b.id);
 
                 for (const annotation of visible) {
-                  if (annotation.box) continue;
+                  if (annotation.shape !== "range") continue;
                   if (annotation.endTime === null || !(annotation.endTime > annotation.time)) continue;
                   const left = Math.max(0, xOfAnn(annotation.time));
                   const right = Math.min(width, xOfAnn(annotation.endTime));
@@ -375,6 +378,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                 }
 
                 for (const annotation of visible) {
+                  if (annotation.shape !== "rect" && annotation.shape !== "ellipse") continue;
                   if (!annotation.box) continue;
                   if (annotation.endTime === null || !(annotation.endTime > annotation.time)) continue;
                   const left = Math.max(0, xOfAnn(annotation.time));
@@ -385,20 +389,79 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                   cx.save();
                   cx.globalAlpha = 0.1;
                   cx.fillStyle = annotation.color;
-                  cx.fillRect(left, top, right - left, bottom - top);
+                  if (annotation.shape === "ellipse") {
+                    cx.beginPath();
+                    cx.ellipse(
+                      (left + right) / 2,
+                      (top + bottom) / 2,
+                      (right - left) / 2,
+                      (bottom - top) / 2,
+                      0,
+                      0,
+                      Math.PI * 2,
+                    );
+                    cx.fill();
+                  } else {
+                    cx.fillRect(left, top, right - left, bottom - top);
+                  }
                   cx.restore();
                   cx.strokeStyle = annotation.color;
-                  cx.lineWidth = 1.3;
-                  cx.setLineDash([4, 3]);
-                  cx.beginPath();
-                  cx.roundRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1), 3);
-                  cx.stroke();
+                  cx.lineWidth = 1.5;
                   cx.setLineDash([]);
+                  cx.beginPath();
+                  if (annotation.shape === "ellipse") {
+                    cx.ellipse(
+                      (left + right) / 2,
+                      (top + bottom) / 2,
+                      (right - left) / 2,
+                      (bottom - top) / 2,
+                      0,
+                      0,
+                      Math.PI * 2,
+                    );
+                  } else {
+                    cx.rect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1));
+                  }
+                  cx.stroke();
                 }
 
                 for (const annotation of visible) {
-                  if (annotation.box) continue;
-                  const isRange = annotation.endTime !== null && annotation.endTime > annotation.time;
+                  if (annotation.shape !== "arrow" && annotation.shape !== "pen") continue;
+                  const source = annotation.points;
+                  if (!source || source.length < 2) continue;
+                  const pts = source.map((point) => ({ x: xOfAnn(point.time), y: point.fy * height }));
+                  cx.strokeStyle = annotation.color;
+                  cx.fillStyle = annotation.color;
+                  cx.lineWidth = 1.7;
+                  cx.lineJoin = "round";
+                  cx.lineCap = "round";
+                  cx.setLineDash([]);
+                  if (annotation.shape === "arrow") {
+                    const a = pts[0];
+                    const b = pts[pts.length - 1];
+                    cx.beginPath();
+                    cx.moveTo(a.x, a.y);
+                    cx.lineTo(b.x, b.y);
+                    cx.stroke();
+                    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+                    const size = 11;
+                    cx.beginPath();
+                    cx.moveTo(b.x, b.y);
+                    cx.lineTo(b.x - Math.cos(angle - 0.45) * size, b.y - Math.sin(angle - 0.45) * size);
+                    cx.lineTo(b.x - Math.cos(angle + 0.45) * size, b.y - Math.sin(angle + 0.45) * size);
+                    cx.closePath();
+                    cx.fill();
+                  } else {
+                    cx.beginPath();
+                    cx.moveTo(pts[0].x, pts[0].y);
+                    for (let i = 1; i < pts.length; i++) cx.lineTo(pts[i].x, pts[i].y);
+                    cx.stroke();
+                  }
+                }
+
+                for (const annotation of visible) {
+                  if (annotation.shape !== "text" && annotation.shape !== "range") continue;
+                  const isRange = annotation.shape === "range" && annotation.endTime !== null && annotation.endTime > annotation.time;
                   const startX = xOfAnn(annotation.time);
                   const endX = isRange ? xOfAnn(annotation.endTime as number) : startX;
                   cx.strokeStyle = annotation.color;
@@ -425,21 +488,60 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                 };
                 const occupied: { left: number; right: number; top: number; bottom: number }[] = [];
                 for (const annotation of visible) {
+                  if (annotation.shape === "text" && annotation.labelFy !== null) {
+                    const ax = xOfAnn(annotation.time);
+                    const ay = annotation.labelFy * height;
+                    if (ax >= -6 && ax <= width + 6 && ay >= 0 && ay <= height) {
+                      cx.beginPath();
+                      cx.arc(Math.max(0, Math.min(width, ax)), Math.max(0, Math.min(height, ay)), 4, 0, Math.PI * 2);
+                      cx.fillStyle = annotation.color;
+                      cx.fill();
+                      cx.strokeStyle = t.surface;
+                      cx.lineWidth = 2;
+                      cx.stroke();
+                    }
+                  }
+                  if (!annotation.text.trim()) continue;
                   const isRange = annotation.endTime !== null && annotation.endTime > annotation.time;
                   const startX = xOfAnn(annotation.time);
                   const endX = isRange ? xOfAnn(annotation.endTime as number) : startX;
                   const leftX = Math.min(startX, endX);
                   const rightX = Math.max(startX, endX);
-                  if (rightX < 0 || leftX > width) continue;
-                  const anchorX = Math.max(0, Math.min(width, leftX));
+                  const points = annotation.points;
+                  const anchorTime =
+                    annotation.shape === "arrow" || annotation.shape === "pen"
+                      ? points && points.length
+                        ? Math.min(...points.map((point) => point.time))
+                        : annotation.time
+                      : annotation.time;
+                  const anchorX = Math.max(0, Math.min(width, xOfAnn(anchorTime)));
                   const label = fitLabel(annotation.text, 220);
                   const chipW = cx.measureText(label).width + 12;
-                  const desiredLeft = annotation.box
-                    ? Math.max(3, Math.min(width - chipW - 3, anchorX + 4))
-                    : Math.max(3, Math.min(width - chipW - 3, anchorX + 6));
-                  let top = annotation.box
-                    ? Math.max(3, Math.min(height - 21, annotation.box.y0 * height + 4))
-                    : 4;
+                  const isCursorText = annotation.shape === "text" && annotation.labelFy !== null;
+                  const cursorY = annotation.labelFy !== null ? annotation.labelFy * height : 4;
+                  const cursorX = Math.max(0, Math.min(width, xOfAnn(annotation.time)));
+                  const desiredLeft = isCursorText
+                    ? cursorX + 10 + chipW <= width - 3
+                      ? cursorX + 10
+                      : Math.max(3, cursorX - 10 - chipW)
+                    : Math.max(
+                        3,
+                        Math.min(
+                          width - chipW - 3,
+                          annotation.shape === "text" || annotation.shape === "range" ? anchorX + 6 : anchorX + 4,
+                        ),
+                      );
+                  const minFy =
+                    annotation.box !== null
+                      ? annotation.box.y0
+                      : points && points.length
+                        ? Math.min(...points.map((point) => point.fy))
+                        : 0;
+                  let top = isCursorText
+                    ? Math.max(3, Math.min(height - 21, cursorY - 22))
+                    : annotation.shape === "text" || annotation.shape === "range"
+                      ? 4
+                      : Math.max(3, Math.min(height - 21, minFy * height + 4));
                   for (let row = 0; row < 14; row++) {
                     if (top + 18 > height - 3) {
                       top = Math.max(3, height - 21);
@@ -460,6 +562,93 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                   occupied.push({ left: desiredLeft, right: desiredLeft + chipW, top, bottom: top + 18 });
                   chipAt(label, desiredLeft, top, annotation.color);
                 }
+              }
+
+              const preview = annotationPreview();
+              if (preview) {
+                const left = Math.max(0, Math.min(width, Math.min(preview.x0, preview.x1)));
+                const right = Math.max(0, Math.min(width, Math.max(preview.x0, preview.x1)));
+                const top = Math.max(0, Math.min(height, Math.min(preview.y0, preview.y1)));
+                const bottom = Math.max(0, Math.min(height, Math.max(preview.y0, preview.y1)));
+                const previewColor = "#3b82f6";
+                cx.strokeStyle = previewColor;
+                cx.fillStyle = previewColor;
+                cx.lineWidth = 1.5;
+                cx.setLineDash([5, 4]);
+                cx.lineJoin = "round";
+                cx.lineCap = "round";
+                if (preview.tool === "range") {
+                  cx.save();
+                  cx.globalAlpha = 0.12;
+                  cx.fillRect(left, 0, right - left, height);
+                  cx.restore();
+                  cx.beginPath();
+                  cx.moveTo(Math.round(left) + 0.5, 0);
+                  cx.lineTo(Math.round(left) + 0.5, height);
+                  cx.moveTo(Math.round(right) + 0.5, 0);
+                  cx.lineTo(Math.round(right) + 0.5, height);
+                  cx.stroke();
+                } else if (preview.tool === "rect") {
+                  cx.save();
+                  cx.globalAlpha = 0.12;
+                  cx.fillRect(left, top, right - left, bottom - top);
+                  cx.restore();
+                  cx.strokeRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1));
+                } else if (preview.tool === "ellipse") {
+                  cx.save();
+                  cx.globalAlpha = 0.12;
+                  cx.beginPath();
+                  cx.ellipse(
+                    (left + right) / 2,
+                    (top + bottom) / 2,
+                    Math.max(0.5, (right - left) / 2),
+                    Math.max(0.5, (bottom - top) / 2),
+                    0,
+                    0,
+                    Math.PI * 2,
+                  );
+                  cx.fill();
+                  cx.restore();
+                  cx.beginPath();
+                  cx.ellipse(
+                    (left + right) / 2,
+                    (top + bottom) / 2,
+                    Math.max(0.5, (right - left) / 2),
+                    Math.max(0.5, (bottom - top) / 2),
+                    0,
+                    0,
+                    Math.PI * 2,
+                  );
+                  cx.stroke();
+                } else if (preview.tool === "arrow") {
+                  cx.beginPath();
+                  cx.moveTo(preview.x0, preview.y0);
+                  cx.lineTo(preview.x1, preview.y1);
+                  cx.stroke();
+                  const angle = Math.atan2(preview.y1 - preview.y0, preview.x1 - preview.x0);
+                  const size = 11;
+                  cx.setLineDash([]);
+                  cx.beginPath();
+                  cx.moveTo(preview.x1, preview.y1);
+                  cx.lineTo(
+                    preview.x1 - Math.cos(angle - 0.45) * size,
+                    preview.y1 - Math.sin(angle - 0.45) * size,
+                  );
+                  cx.lineTo(
+                    preview.x1 - Math.cos(angle + 0.45) * size,
+                    preview.y1 - Math.sin(angle + 0.45) * size,
+                  );
+                  cx.closePath();
+                  cx.fill();
+                } else if (preview.tool === "pen" && preview.points.length > 1) {
+                  cx.beginPath();
+                  cx.moveTo(preview.points[0].x, preview.points[0].y);
+                  for (let i = 1; i < preview.points.length; i++) {
+                    cx.lineTo(preview.points[i].x, preview.points[i].y);
+                  }
+                  cx.stroke();
+                }
+                cx.setLineDash([]);
               }
 
               const box = boxSelection();
@@ -496,7 +685,7 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
               }
 
               const info = hoverInfo();
-              if (!info) return;
+              if (info) {
               const px = info.fx * width;
               const py = info.pyFrac * height;
               const span = info.x1 - info.x0;
@@ -550,6 +739,8 @@ export function drawScopeOverlay(cx: CanvasRenderingContext2D, ctx: ScopeOverlay
                 cx.fillStyle = lines[i].color;
                 cx.fillText(lines[i].text, bx + 9, by + 10 + i * lineH);
               }
+              }
+              drawMeasurements();
 }
 
 export interface XAxisContext {

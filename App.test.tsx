@@ -677,32 +677,52 @@ test("hovering shows only the channel under the pointer with interpolated voltag
   expect(viewRange(app)).toBe("视图 0.00 µs – 10.00 µs");
 });
 
-test("waveform text and range annotations can be added, edited, deleted, and persist", async () => {
+test("right-click annotation tools add text and range annotations that edit, delete, and persist", async () => {
   const app = await openScope();
-  expect(app.shows("id:annotations-toggle")).toBe(true);
 
   await app.rightClick("id:scope-plot");
   const menuLabels = (app.menu() ?? []).map((entry) => entry.label);
-  expect(menuLabels).toContain("添加文字标注…");
-  expect(menuLabels).toContain("添加区间标注（当前视图）…");
-  await app.chooseMenuItem("添加文字标注…");
+  expect(menuLabels).toContain("文字标注（点击位置）…");
+  expect(menuLabels).toContain("矩形标注（拖动绘制）…");
+  expect(menuLabels).toContain("椭圆标注（拖动绘制）…");
+  expect(menuLabels).toContain("区间标注（拖动绘制）…");
+  expect(menuLabels).toContain("箭头标注（拖动绘制）…");
+  expect(menuLabels).toContain("画笔标注（自由绘制）…");
+  expect(menuLabels).toContain("标注列表（0）…");
+  await app.chooseMenuItem("文字标注（点击位置）…");
 
   expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("添加文字标注");
   await app.type("id:annotation-input", "触发点");
   await app.clear("id:annotation-start-input");
   await app.type("id:annotation-start-input", "2.5");
   await app.press("id:annotation-save");
   expect(app.shows("id:annotation-editor")).toBe(false);
   expect(plotLabel(app)).toContain("标注：触发点（2.50 µs）");
-  await app.waitUntil(() => Object.values(app.storage()).some((value) => value.includes("触发点")));
+  await app.waitUntil(() => {
+    const raw = Object.values(app.storage()).find((value) => value.includes("触发点"));
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as { items?: { text?: string; labelFy?: number }[] };
+      const saved = parsed.items?.find((item) => item.text === "触发点");
+      return typeof saved?.labelFy === "number" && saved.labelFy > 0.3 && saved.labelFy < 0.7;
+    } catch {
+      return false;
+    }
+  });
 
-  await app.press("id:annotations-toggle");
+  await app.rightClick("id:scope-plot");
+  const withOne = (app.menu() ?? []).map((entry) => entry.label);
+  expect(withOne).toContain("标注列表（1）…");
+  expect(withOne).toContain("撤销最近标注");
+  await app.chooseMenuItem("标注列表（1）…");
   expect(app.shows("id:annotation-panel")).toBe(true);
   expect(app.shows("id:annotation-item-1")).toBe(true);
   expect(app.texts()).toContain("触发点");
 
   await app.press("id:annotation-edit-1");
   expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("编辑文字标注");
   await app.clear("id:annotation-input");
   await app.type("id:annotation-input", "触发点已更新");
   await app.press("id:annotation-color-1");
@@ -710,17 +730,24 @@ test("waveform text and range annotations can be added, edited, deleted, and per
   expect(plotLabel(app)).toContain("触发点已更新");
   expect(app.texts()).toContain("触发点已更新");
 
-  await app.press("id:annotation-add-range");
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("区间标注（拖动绘制）…");
+  expect(app.shows("id:annotation-tool-hint")).toBe(true);
+  await app.drag("id:scope-plot", { x: 100, y: 0 });
+  expect(app.shows("id:annotation-tool-hint")).toBe(false);
   expect(app.shows("id:annotation-editor")).toBe(true);
-  expect(app.value("id:annotation-start-input")).toBe("0");
-  expect(app.value("id:annotation-end-input")).toBe("10");
+  expect(app.texts()).toContain("添加区间标注");
+  expect(app.value("id:annotation-end-input")).not.toBe("");
   await app.type("id:annotation-input", "异常区间");
   await app.press("id:annotation-save");
   expect(app.shows("id:annotation-item-2")).toBe(true);
-  expect(plotLabel(app)).toContain("异常区间（0.00 µs – 10.00 µs）");
+  expect(plotLabel(app)).toContain("异常区间（");
 
-  await app.press("id:annotation-add");
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("区间标注（拖动绘制）…");
+  await app.drag("id:scope-plot", { x: 80, y: 0 });
   await app.type("id:annotation-input", "无效区间");
+  await app.clear("id:annotation-end-input");
   await app.type("id:annotation-end-input", "0");
   await app.press("id:annotation-save");
   expect(app.shows("id:annotation-editor")).toBe(true);
@@ -733,7 +760,8 @@ test("waveform text and range annotations can be added, edited, deleted, and per
 
   const reopened = await openScope(app.storage());
   await reopened.waitUntil(() => plotLabel(reopened).includes("触发点已更新"));
-  await reopened.press("id:annotations-toggle");
+  await reopened.rightClick("id:scope-plot");
+  await reopened.chooseMenuItem("标注列表（1）…");
   expect(reopened.shows("id:annotation-item-1")).toBe(true);
   expect(reopened.texts()).toContain("触发点已更新");
 
@@ -745,46 +773,107 @@ test("waveform text and range annotations can be added, edited, deleted, and per
   expect(reopened.shows("id:annotation-item-1")).toBe(false);
 });
 
-test("box annotations can be drawn by dragging, edited, located and persist", async () => {
+test("rectangle and other Snipaste-style shape annotations draw, edit and persist", async () => {
   const app = await openScope();
-  await app.press("id:annotations-toggle");
-  expect(app.shows("id:annotation-panel")).toBe(true);
-  expect(app.shows("id:annotation-add-box")).toBe(true);
 
-  await app.press("id:annotation-add-box");
-  expect(app.shows("id:box-annotate-hint")).toBe(true);
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("矩形标注（拖动绘制）…");
+  expect(app.shows("id:annotation-tool-hint")).toBe(true);
   await app.drag("id:scope-plot", { x: 100, y: 60 });
-  expect(app.shows("id:box-annotate-hint")).toBe(false);
+  expect(app.shows("id:annotation-tool-hint")).toBe(false);
   expect(app.shows("id:annotation-editor")).toBe(true);
-  expect(app.texts()).toContain("添加框选标注");
+  expect(app.texts()).toContain("添加矩形标注");
   expect(app.value("id:annotation-start-input")).not.toBe("");
   expect(app.value("id:annotation-end-input")).not.toBe("");
 
   await app.type("id:annotation-input", "异常框选");
   await app.press("id:annotation-save");
   expect(app.shows("id:annotation-editor")).toBe(false);
-  expect(app.shows("id:annotation-item-1")).toBe(true);
   expect(plotLabel(app)).toContain("异常框选");
   await app.waitUntil(() =>
-    Object.values(app.storage()).some((value) => value.includes("异常框选") && value.includes('"box"')),
+    Object.values(app.storage()).some(
+      (value) => value.includes("异常框选") && value.includes('"shape":"rect"') && value.includes('"box"'),
+    ),
   );
 
   await app.rightClick("id:scope-plot");
   const menu = (app.menu() ?? []).map((entry) => entry.label);
   expect(menu).toContain("编辑标注：异常框选");
   expect(menu).toContain("删除标注：异常框选");
+  expect(menu).toContain("撤销最近标注");
   await app.chooseMenuItem("编辑标注：异常框选");
   expect(app.shows("id:annotation-editor")).toBe(true);
-  expect(app.texts()).toContain("编辑框选标注");
+  expect(app.texts()).toContain("编辑矩形标注");
   expect(app.value("id:annotation-end-input")).not.toBe("");
   await app.clear("id:annotation-input");
   await app.type("id:annotation-input", "异常框选已更新");
   await app.press("id:annotation-save");
   expect(plotLabel(app)).toContain("异常框选已更新");
 
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("标注列表（1）…");
+  expect(app.shows("id:annotation-panel")).toBe(true);
+  expect(app.shows("id:annotation-item-1")).toBe(true);
+  expect(app.texts()).toContain("异常框选已更新");
+
   const reopened = await openScope(app.storage());
   await reopened.waitUntil(() => plotLabel(reopened).includes("异常框选已更新"));
-  await reopened.press("id:annotations-toggle");
+  await reopened.rightClick("id:scope-plot");
+  await reopened.chooseMenuItem("标注列表（1）…");
   expect(reopened.shows("id:annotation-item-1")).toBe(true);
   expect(reopened.texts()).toContain("异常框选已更新");
+});
+
+test("ellipse, arrow and freehand pen annotations use right-click tools and undo", async () => {
+  const app = await openScope();
+
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("椭圆标注（拖动绘制）…");
+  await app.drag("id:scope-plot", { x: 80, y: 50 });
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("添加椭圆标注");
+  await app.type("id:annotation-input", "椭圆区域");
+  await app.press("id:annotation-save");
+  expect(plotLabel(app)).toContain("椭圆区域");
+
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("箭头标注（拖动绘制）…");
+  await app.drag("id:scope-plot", { x: 120, y: -40 });
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("添加箭头标注");
+  expect(app.shows("id:annotation-start-input")).toBe(false);
+  expect(app.shows("id:annotation-end-input")).toBe(false);
+  await app.type("id:annotation-input", "指向异常");
+  await app.press("id:annotation-save");
+  expect(plotLabel(app)).toContain("指向异常");
+
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("画笔标注（自由绘制）…");
+  await app.drag("id:scope-plot", { x: 90, y: 30 });
+  expect(app.shows("id:annotation-editor")).toBe(true);
+  expect(app.texts()).toContain("添加画笔标注");
+  // Shape annotations can be saved without text.
+  await app.press("id:annotation-save");
+  expect(plotLabel(app)).toContain("画笔标注（");
+
+  await app.waitUntil(() =>
+    Object.values(app.storage()).some(
+      (value) =>
+        value.includes('"shape":"ellipse"') &&
+        value.includes('"shape":"arrow"') &&
+        value.includes('"shape":"pen"'),
+    ),
+  );
+
+  await app.rightClick("id:scope-plot");
+  await app.chooseMenuItem("矩形标注（拖动绘制）…");
+  expect(app.shows("id:annotation-tool-hint")).toBe(true);
+  await app.rightClick("id:scope-plot");
+  expect(app.shows("id:annotation-tool-hint")).toBe(false);
+
+  await app.rightClick("id:scope-plot");
+  expect((app.menu() ?? []).map((entry) => entry.label)).toContain("撤销最近标注");
+  await app.chooseMenuItem("撤销最近标注");
+  expect(plotLabel(app)).not.toContain("画笔标注（");
+  expect(plotLabel(app)).toContain("指向异常");
 });

@@ -35,3 +35,12 @@ export interface LaneAnimState {
   progress: number;
   from: Record<string, { top: number; height: number }>;
 }
+
+export interface AnnotationPreview {
+  tool: "range" | "rect" | "ellipse" | "arrow" | "pen";
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  points: { x: number; y: number }[];
+}

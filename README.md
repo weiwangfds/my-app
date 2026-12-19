@@ -15,7 +15,7 @@ Offline oscilloscope waveform viewer built with [NSH](https://nsh.dev) (TSX + Ru
 - High-performance M4 pyramid rendering with cached tiles and adaptive preview rendering during zoom/pan
 - Measurement cursor lines (X time / Y voltage) with Δt, ΔV and frequency readouts
 - Automatic visible-range measurements: Vpp, Vmax, Vmin, Mean, RMS, Frequency and Duty
-- Waveform text, time-range and draggable box annotations with colors, editing, deletion and per-file persistence
+- Right-click sketch annotations: text, time range, rectangle, ellipse, arrow and freehand pen with live preview, colors, undo, editing, deletion and per-file persistence
 - Library management: rename, delete, upload time, tags and remarks persisted locally
 - Light/dark/system appearance and persistent channel/display settings
 
